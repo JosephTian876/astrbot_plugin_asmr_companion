@@ -1,0 +1,1095 @@
+{
+  "general": {
+    "description": "基础与预设",
+    "hint": "控制插件总开关、默认场景预设、作品时长与分镜数量范围，以及剧本创作使用的对话模型。",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "启用陪伴ASMR工坊",
+        "hint": "关闭后暂停接收新的 ASMR 制作请求，已生成的历史作品仍可在画廊查看。",
+        "type": "bool",
+        "default": true
+      },
+      "default_preset": {
+        "description": "默认场景预设",
+        "hint": "新建制作任务时默认载入的声学与氛围配方，也可在工坊中随时一键切换或自定义。",
+        "type": "string",
+        "options": [
+          "sleep_whisper",
+          "rainy_fireplace",
+          "heartbeat_hug",
+          "morning_soft",
+          "custom"
+        ],
+        "labels": [
+          "耳畔哄睡 (sleep_whisper)",
+          "雨夜壁炉 (rainy_fireplace)",
+          "贴胸心跳 (heartbeat_hug)",
+          "轻语早安 (morning_soft)",
+          "全自定义参数 (custom)"
+        ],
+        "default": "sleep_whisper"
+      },
+      "default_duration_min": {
+        "description": "默认目标时长（分钟）",
+        "hint": "自动编排分镜时的参考作品时长（分钟，不设硬上限）；短片 3–5 分钟试听极快，长片 15–120 分钟适合深度哄睡。",
+        "type": "int",
+        "min": 1,
+        "default": 12
+      },
+      "default_segment_count": {
+        "description": "默认分镜句数",
+        "hint": "建议参考：5 分钟约 26–34 句，15 分钟约 75–90 句，30 分钟约 150–180 句，不设硬上限（须 >= 1）。",
+        "type": "int",
+        "min": 1,
+        "default": 24
+      },
+      "default_language_pair": {
+        "description": "默认语言搭配",
+        "hint": "控制自动编写剧本时的台词语言组合，例如日语配音配中文字幕或纯中文耳语。",
+        "type": "string",
+        "options": [
+          "ja-zh",
+          "zh-ja",
+          "zh-only",
+          "ja-only",
+          "en-zh"
+        ],
+        "labels": [
+          "日语语音 + 中文译文 (ja-zh)",
+          "中文语音 + 日语译文 (zh-ja)",
+          "纯中文耳语 (zh-only)",
+          "纯日语耳语 (ja-only)",
+          "英语语音 + 中文译文 (en-zh)"
+        ],
+        "default": "ja-zh"
+      },
+      "auto_title_prefix": {
+        "description": "自动作品标题前缀",
+        "hint": "自动生成作品标题时附加的优雅前缀；留空则直接使用纯剧本标题。",
+        "type": "string",
+        "default": "「星光耳语」"
+      },
+      "script_llm_provider_id": {
+        "description": "分镜编剧对话模型（留空跟随默认）",
+        "hint": "用于根据主题和角色性格生成双语分镜脚本的 LLM 提供商；留空时自动使用当前会话模型。",
+        "type": "string",
+        "_special": "select_provider",
+        "default": ""
+      }
+    }
+  },
+  "tts": {
+    "description": "配音与容灾",
+    "hint": "直接复用 AstrBot 已配置的 TTS 语音提供商，支持多通道自动容灾、流式空闲超时防护与指数退避重试，零明文密钥重复填写。",
+    "type": "object",
+    "items": {
+      "primary_tts_provider_id": {
+        "description": "首选 TTS 配音通道（留空自动跟随会话）",
+        "hint": "从 AstrBot 已启用的 TTS 提供商中选择主声线（如 Fish Audio drama-3 / CosyVoice 等）；留空时优先复用当前会话 TTS。",
+        "type": "string",
+        "_special": "select_provider_tts",
+        "default": ""
+      },
+      "fallback_tts_provider_ids": {
+        "description": "备用 TTS 容灾通道列表",
+        "hint": "当首选 TTS 超时、限流或返回异常载荷时，按顺序自动切换至备用 TTS 提供商 ID 列表。",
+        "type": "list",
+        "default": []
+      },
+      "tts_voice_override": {
+        "description": "音色 / 声线 ID 覆盖（可选）",
+        "hint": "留空则继承所选 TTS 提供商默认声线；填写后将在合成请求中指定该声线或参考音频 ID。",
+        "type": "string",
+        "default": ""
+      },
+      "tts_speed": {
+        "description": "基础语速倍率",
+        "hint": "控制耳语朗读节奏，范围 0.50–1.50；睡前哄睡推荐 0.85–0.95 营造舒缓呼吸感。",
+        "type": "float",
+        "slider": {
+          "min": 0.5,
+          "max": 1.5,
+          "step": 0.05
+        },
+        "default": 0.92
+      },
+      "tts_idle_timeout_sec": {
+        "description": "单段 TTS 流式空闲超时（秒）",
+        "hint": "范围 5–120 秒；防止中转接口流式传输中途卡死，超时后自动触发重试或切换备用通道。",
+        "type": "int",
+        "slider": {
+          "min": 5,
+          "max": 120,
+          "step": 5
+        },
+        "default": 25
+      },
+      "tts_retry_attempts": {
+        "description": "单段最大重试次数",
+        "hint": "范围 1–10 次；每段台词均支持断点缓存，重试仅针对失败的单个片段，不浪费已成功配音。",
+        "type": "int",
+        "slider": {
+          "min": 1,
+          "max": 10,
+          "step": 1
+        },
+        "default": 4
+      },
+      "tts_retry_backoff_sec": {
+        "description": "重试初始退避间隔（秒）",
+        "hint": "范围 0.5–15.0 秒；触发限流或瞬时网络波动时按指数退避等待，避免触发接口风控。",
+        "type": "float",
+        "slider": {
+          "min": 0.5,
+          "max": 15.0,
+          "step": 0.5
+        },
+        "default": 2.0
+      },
+      "voice_gain_db": {
+        "description": "全局人声前置增益（dB）",
+        "hint": "范围 -12.0 至 +6.0 dB；在进入双耳空间与响度母带前微调干声电平，默认 0 dB。",
+        "type": "float",
+        "slider": {
+          "min": -12.0,
+          "max": 6.0,
+          "step": 0.5
+        },
+        "default": 0.0
+      },
+      "enable_inline_vocal_tags": {
+        "description": "启用神经 TTS 耳语 / 气声内联标签注入",
+        "hint": "开启后自动为支持内联控制标签的 TTS（如 FishAudio S2 / Drama-3 / Almoon / Syuan）注入 [ひそひそ声]/[耳语]/<whisper>/[sigh]/[exhale] 等气声耳语提示，并柔化感叹号防止跳回正常播音腔；字幕导出时自动剥离。",
+        "type": "bool",
+        "default": true
+      },
+      "tts_tag_dialect": {
+        "description": "TTS 内联耳语标签方言",
+        "hint": "auto 按 TTS 提供商 ID 与类型自动判断；fishaudio_drama3 强制注入 FishAudio/Drama-3 风格标签；none 仅剥离标签不注入。",
+        "type": "string",
+        "options": [
+          "auto",
+          "fishaudio_drama3",
+          "none"
+        ],
+        "labels": [
+          "自动按 TTS 提供商识别 (auto)",
+          "FishAudio / Drama-3 内联标签 (fishaudio_drama3)",
+          "禁用内联标签并清理 (none)"
+        ],
+        "default": "auto"
+      },
+      "whisper_provider_id": {
+        "description": "耳语专精 TTS 通道（留空沿用主通道）",
+        "hint": "可选为 voice_style=whisper 贴耳耳语分镜单独指定专属气声/耳语音色 TTS 提供商 ID，失败时自动回退主通道与容灾列表。",
+        "type": "string",
+        "_special": "select_provider_tts",
+        "default": ""
+      },
+      "soft_breath_provider_id": {
+        "description": "轻柔气声 / 吐息专用 TTS 通道（留空沿用主通道）",
+        "hint": "可选为 voice_style=soft_breath 气声吐息分镜单独指定专属柔和声线 TTS 提供商 ID，失败时自动回退主通道与容灾列表。",
+        "type": "string",
+        "_special": "select_provider_tts",
+        "default": ""
+      }
+    }
+  },
+  "binaural": {
+    "description": "3D双耳空间",
+    "hint": "内置 Apache-2.0 SADIE II Neumann KU100 3D 人头麦 HRIR 与 Kan-Jin-van Schaik 刚体球面近场 DVF 引擎，支持仰角定位、左右连续扫耳、齿音柔化与可选个人化 .sofa 头模。",
+    "type": "object",
+    "items": {
+      "enable_binaural": {
+        "description": "启用 3D 近场双耳空间定位",
+        "hint": "开启后使用 Neumann KU100 3D HRIR 与近场刚体球面 DVF 算法营造戴耳机时的环绕贴耳临场感；关闭则输出温和立体声居中人声。",
+        "type": "bool",
+        "default": true
+      },
+      "hrtf_mode": {
+        "description": "3D HRTF 人头麦渲染引擎模式",
+        "hint": "auto_ku100 优先加载自定义 .sofa，否则自动启用内置 48 kHz 3D Neumann KU100 真实头模；也可手动锁定 builtin_ku100 / custom_sofa / analytical。",
+        "type": "string",
+        "options": [
+          "auto_ku100",
+          "builtin_ku100",
+          "custom_sofa",
+          "analytical"
+        ],
+        "labels": [
+          "自动级联：自定义 .sofa → 内置 KU100 · 推荐 (auto_ku100)",
+          "内置 Neumann KU100 3D 人头麦 (builtin_ku100)",
+          "强制优先自定义 .sofa 头模 (custom_sofa)",
+          "纯解析球面头模 (analytical)"
+        ],
+        "default": "auto_ku100"
+      },
+      "enable_nearfield_dvf": {
+        "description": "启用近场刚体球面距离变化函数（DVF）",
+        "hint": "开启后将远场 KU100 / SOFA 头模精确映射至 0.05–1.50 米近场贴耳距离，带来真实单耳声级差加深与头部阴影衍射。",
+        "type": "bool",
+        "default": true
+      },
+      "default_elevation_deg": {
+        "description": "默认声源仰角（度）",
+        "hint": "范围 -45.0° 至 +45.0°；0° 与双耳齐平，正值略高于耳廓（站姿俯身轻语），负值略低于耳廓（枕畔仰听）。",
+        "type": "float",
+        "slider": {
+          "min": -45.0,
+          "max": 45.0,
+          "step": 5.0
+        },
+        "default": 0.0
+      },
+      "sample_rate_hz": {
+        "description": "双耳引擎内部采样率（Hz）",
+        "hint": "推荐 48000 Hz（影视与高保真双耳标准），也可按需切换 44100 Hz。",
+        "type": "int",
+        "options": [
+          48000,
+          44100
+        ],
+        "labels": [
+          "48000 Hz（高保真推荐）",
+          "44100 Hz（CD 标准）"
+        ],
+        "default": 48000
+      },
+      "default_distance_m": {
+        "description": "默认发声距离（米）",
+        "hint": "范围 0.15–1.50 米；0.15–0.25 米为极亲密贴耳气声，0.35–0.60 米为床边轻语，1.0 米以上为温和房间距离。",
+        "type": "float",
+        "slider": {
+          "min": 0.15,
+          "max": 1.5,
+          "step": 0.05
+        },
+        "default": 0.28
+      },
+      "pan_width_scale": {
+        "description": "声像左右宽度倍率",
+        "hint": "范围 0.00–1.00；1.0 为完整 -90° 至 +90° 全环绕扫耳，调低可使声像更柔和居中。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 1.0
+      },
+      "proximity_warmth_db": {
+        "description": "近场贴耳低频温暖度（dB）",
+        "hint": "范围 0.0–6.0 dB；模拟近距离耳语的电容麦克风近讲效应，距离越近低频越温润松弛。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 6.0,
+          "step": 0.25
+        },
+        "default": 3.0
+      },
+      "deesser_strength": {
+        "description": "6.8 kHz 动态齿音抑制强度",
+        "hint": "范围 0.00–1.00；精准柔化日语「さ行」及中文气声中的尖锐高频齿音，深夜戴耳机久听不累。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.55
+      },
+      "breath_softening": {
+        "description": "气声与呼吸包络柔化强度",
+        "hint": "范围 0.00–1.00；平滑抑制喷麦低频与突兀气声瞬态，保留细腻呼吸质感。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.5
+      },
+      "crossfade_ms": {
+        "description": "段落衔接等功率淡化时长（毫秒）",
+        "hint": "范围 30–500 毫秒；消除多段语音拼接时的起止点击声，使句间停顿顺滑如同一气呵成。",
+        "type": "int",
+        "slider": {
+          "min": 30,
+          "max": 500,
+          "step": 10
+        },
+        "default": 180
+      },
+      "custom_sofa_path": {
+        "description": "自定义个人化 HRTF (.sofa) 文件路径（可选）",
+        "hint": "可选填写本地 AES69 .sofa 头模文件绝对路径（支持 sofar / pysofaconventions / h5py / netCDF4）；留空或读取失败时自动无感使用内置 3D 纽曼 KU100 头模。",
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "soundscape": {
+    "description": "沉浸声景混音",
+    "hint": "4 级真实录音 + 零版权程序化沉浸声景引擎，默认采用真实 ASMR 恒定环境音 + 静态 M/S 频谱让位（零抽吸）与共享房间早期反射，兼顾临场自然度与人声清晰度。",
+    "type": "object",
+    "items": {
+      "ambient_mix_percent": {
+        "description": "环境声景总混音比例（%）",
+        "hint": "范围 0–100%；0% 为纯净无人声背景底噪，推荐 15–30% 让自然环境轻柔衬托贴耳人声（默认 20%）。",
+        "type": "int",
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        "default": 20
+      },
+      "rain_level": {
+        "description": "粉噪细雨音量",
+        "hint": "范围 0.00–1.00；使用 Voss-McCartney 粉噪合成窗外绵密细雨声。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.35
+      },
+      "raindrops_level": {
+        "description": "微气泡雨滴颗粒感",
+        "hint": "范围 0.00–1.00；泊松随机分布的立体声微气泡水滴声，增添窗边雨夜层次感。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.25
+      },
+      "fireplace_level": {
+        "description": "暖炉壁炉柴火声",
+        "hint": "范围 0.00–1.00；温润低频棕噪火焰伴随轻柔细碎木柴噼啪声。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.0
+      },
+      "wind_level": {
+        "description": "深夜微风氛围声",
+        "hint": "范围 0.00–1.00；极慢呼吸调制的低频晚风声，营造静谧冬夜或山林窗畔氛围。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.15
+      },
+      "fabric_level": {
+        "description": "轻柔被褥织物摩擦声",
+        "hint": "范围 0.00–1.00；模拟轻覆被角与细微衣料摩挲声，强化近身陪伴实感。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.12
+      },
+      "heartbeat_level": {
+        "description": "贴胸温柔心跳音量",
+        "hint": "范围 0.00–1.00；柔和低通双峰扑通心跳声，适合「贴胸心跳」安抚与助眠。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.0
+      },
+      "heartbeat_bpm": {
+        "description": "心跳节拍速率（BPM）",
+        "hint": "范围 40–90 次/分钟；深度哄睡贴胸节拍推荐 48–56 BPM，默认 52 BPM，模拟安静入睡时的缓慢沉稳心跳。",
+        "type": "int",
+        "slider": {
+          "min": 40,
+          "max": 90,
+          "step": 1
+        },
+        "default": 52
+      },
+      "room_tone_level": {
+        "description": "静夜房间空气底噪",
+        "hint": "范围 0.00–1.00；极微弱的有机空气感，避免句间停顿出现刺耳的电子死寂切口。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.18
+      },
+      "ducking_depth_db": {
+        "description": "人声侧链闪避深度（dB）",
+        "hint": "范围 0.0–12.0 dB；真实 ASMR 默认 0.0 dB 保持环境音恒定自然不抽吸（配合静态 M/S 频谱让位），仅在播客闪避模式或主动调高时压低背景。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 12.0,
+          "step": 0.5
+        },
+        "default": 0.0
+      },
+      "ducking_release_ms": {
+        "description": "侧链闪避恢复时间（毫秒）",
+        "hint": "范围 150–1500 毫秒；仅在启用播客侧链闪避时生效，值越大环境声回升越平缓丝滑。",
+        "type": "int",
+        "slider": {
+          "min": 150,
+          "max": 1500,
+          "step": 50
+        },
+        "default": 650
+      },
+      "mix_mode": {
+        "description": "人声与环境混音模式",
+        "hint": "constant_carve 为真实 ASMR 默认模式（环境音恒定平稳，仅对中置 2.5 kHz 静默让位，零泵浦抽吸）；constant_flat 为纯恒定；podcast_ducking 为传统播客动态侧链压低。",
+        "type": "string",
+        "options": [
+          "constant_carve",
+          "constant_flat",
+          "podcast_ducking"
+        ],
+        "labels": [
+          "恒定环境音 + 静态 M/S 频谱让位 · ASMR 推荐 (constant_carve)",
+          "纯恒定环境底床 (constant_flat)",
+          "播客动态侧链闪避 (podcast_ducking)"
+        ],
+        "default": "constant_carve"
+      },
+      "ms_carve_depth_db": {
+        "description": "静态 M/S 中置频谱让位深度（dB）",
+        "hint": "范围 -6.0 至 0.0 dB；仅对环境底床的中置声道（Mid）施加恒定轻柔凹陷，立体声侧翼（Side）完整保留，零呼吸抽吸感，推荐 -2.5 dB。",
+        "type": "float",
+        "slider": {
+          "min": -6.0,
+          "max": 0.0,
+          "step": 0.5
+        },
+        "default": -2.5
+      },
+      "ms_carve_freq_hz": {
+        "description": "静态 M/S 频谱让位中心频率（Hz）",
+        "hint": "范围 1200–4500 Hz；聚焦人声清晰度核心频段，默认 2500 Hz，让人声在雨声与壁炉中自然通透浮现。",
+        "type": "float",
+        "slider": {
+          "min": 1200.0,
+          "max": 4500.0,
+          "step": 100.0
+        },
+        "default": 2500.0
+      },
+      "room_preset": {
+        "description": "共享物理房间早期反射预设",
+        "hint": "通过 1–2 阶鞋盒镜像声源（ISM）为干声人声与拟音叠加微弱一致的早期墙面反射，消除贴耳人声与环境声的割裂感。",
+        "type": "string",
+        "options": [
+          "warm_bedroom",
+          "wooden_cabin",
+          "quiet_studio",
+          "off"
+        ],
+        "labels": [
+          "暖意卧室 · 推荐 (warm_bedroom)",
+          "原木小屋 (wooden_cabin)",
+          "静谧录音棚 (quiet_studio)",
+          "关闭房间早期反射 (off)"
+        ],
+        "default": "warm_bedroom"
+      },
+      "room_wet_voice": {
+        "description": "人声早期反射湿声比例",
+        "hint": "范围 0.00–0.25；极低比例（默认 0.035）在保留贴耳亲密干声的同时让耳语自然融入房间空间。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 0.25,
+          "step": 0.005
+        },
+        "default": 0.035
+      },
+      "room_wet_foley": {
+        "description": "拟音与触发音早期反射湿声比例",
+        "hint": "范围 0.00–0.40；默认 0.16 让翻书、布料摩擦等空间拟音更具真实立体室感。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 0.4,
+          "step": 0.02
+        },
+        "default": 0.16
+      },
+      "prefer_real_assets": {
+        "description": "优先使用真实 CC0 录音素材",
+        "hint": "开启后细雨、壁炉、心跳、冬风与棉被等声景优先选用内置真实 CC0 无损录音并进行互质多周期无缝循环，无对应录音时再无缝回退纯数学程序化合成。",
+        "type": "bool",
+        "default": true
+      }
+    }
+  },
+  "subtitles_visual": {
+    "description": "双语字幕与画面",
+    "hint": "配置毫秒级零漂移 .ass 柔光双语字幕排版、Markdown 双语剧本导出与呼吸感星光视觉动效。",
+    "type": "object",
+    "items": {
+      "subtitle_mode": {
+        "description": "字幕显示模式",
+        "hint": "按需切换双语上下排布、单语显示或关闭字幕；字幕时间轴严格对齐真实波形采样数。",
+        "type": "string",
+        "options": [
+          "bilingual_jp_zh",
+          "bilingual_zh_jp",
+          "primary_only",
+          "secondary_only",
+          "off"
+        ],
+        "labels": [
+          "双语：上主下译 / 日中 (bilingual_jp_zh)",
+          "双语：上译下主 / 中日 (bilingual_zh_jp)",
+          "仅显示主轨台词 (primary_only)",
+          "仅显示译文台词 (secondary_only)",
+          "隐藏字幕 (off)"
+        ],
+        "default": "bilingual_jp_zh"
+      },
+      "burn_subtitles": {
+        "description": "将 .ass 柔光字幕硬烧录进视频画面",
+        "hint": "开启后在 QQ 手机/电脑端直接播放即可呈现影院级双语柔光字幕；关闭则仅单独输出 .ass 字幕文件。",
+        "type": "bool",
+        "default": true
+      },
+      "export_markdown_script": {
+        "description": "同步导出 .md 双语剧本",
+        "hint": "开启后每次渲染均生成带时间戳与耳位标注的整洁 Markdown 双语台本，便于收藏与回顾。",
+        "type": "bool",
+        "default": true
+      },
+      "subtitle_font_primary": {
+        "description": "主字幕字体名称",
+        "hint": "填写本机已安装字体（如 Noto Sans CJK SC、Microsoft YaHei、Yu Gothic），FFmpeg libass 将按字体族自动回退。",
+        "type": "string",
+        "default": "Noto Sans CJK SC"
+      },
+      "subtitle_font_secondary": {
+        "description": "副字幕 / 译文字体名称",
+        "hint": "用于译文行的柔和字体，建议与主字幕形成轻盈层级对比。",
+        "type": "string",
+        "default": "Microsoft YaHei"
+      },
+      "subtitle_font_size_primary": {
+        "description": "主字幕字号（基于 1080p 画布）",
+        "hint": "范围 24–72；libass 会按输出分辨率自动等比缩放，推荐 46–54。",
+        "type": "int",
+        "slider": {
+          "min": 24,
+          "max": 72,
+          "step": 2
+        },
+        "default": 50
+      },
+      "subtitle_font_size_secondary": {
+        "description": "副字幕字号（基于 1080p 画布）",
+        "hint": "范围 18–56；通常比主字幕小 12–16 号以保持优雅视觉层次。",
+        "type": "int",
+        "slider": {
+          "min": 18,
+          "max": 56,
+          "step": 2
+        },
+        "default": 34
+      },
+      "subtitle_blur": {
+        "description": "字幕柔光羽化半径（blur）",
+        "hint": "范围 0.0–4.0；柔和边缘光晕使深夜暗色背景下的文字更护眼柔和。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 4.0,
+          "step": 0.2
+        },
+        "default": 1.8
+      },
+      "subtitle_safe_margin_v": {
+        "description": "底部安全边距（像素）",
+        "hint": "范围 24–160；避开 QQ 手机全屏进度条与全面屏底部手势条，确保双语字幕完整不遮挡。",
+        "type": "int",
+        "slider": {
+          "min": 24,
+          "max": 160,
+          "step": 4
+        },
+        "default": 52
+      },
+      "visual_theme": {
+        "description": "默认视觉氛围主题",
+        "hint": "未指定自定义或角色封面时使用的程序化电影级夜景渐变与光斑配色。",
+        "type": "string",
+        "options": [
+          "starlight_bokeh",
+          "rain_window",
+          "fireplace_glow",
+          "aurora_mist",
+          "minimal_clean"
+        ],
+        "labels": [
+          "星光焦外 (starlight_bokeh)",
+          "微雨窗畔 (rain_window)",
+          "壁炉暖光 (fireplace_glow)",
+          "极光薄雾 (aurora_mist)",
+          "极简暗夜 (minimal_clean)"
+        ],
+        "default": "starlight_bokeh"
+      },
+      "ken_burns_enabled": {
+        "description": "启用呼吸感 Ken-Burns 缓慢运镜",
+        "hint": "默认关闭，保持静谧安眠的静态画卷质感；开启后画面缓慢微幅呼吸推拉。",
+        "type": "bool",
+        "default": false
+      },
+      "bokeh_density": {
+        "description": "无缝星光 / 焦外粒子密度",
+        "hint": "范围 0–60；默认 0 关闭，避免夜间助眠时有光斑闪动分心；需要微光氛围时可手动调大。",
+        "type": "int",
+        "slider": {
+          "min": 0,
+          "max": 60,
+          "step": 2
+        },
+        "default": 0
+      },
+      "audio_glow_bar_enabled": {
+        "description": "启用底部柔和音频呼吸光波",
+        "hint": "默认关闭，避免底部声波条频繁跳动干扰安眠；需要可视化声纹时可手动开启。",
+        "type": "bool",
+        "default": false
+      }
+    }
+  },
+  "video_delivery": {
+    "description": "视频编码与交付",
+    "hint": "管理输出格式、分辨率、码率、双遍 EBU R128 睡前响度归一化、FFmpeg 硬件编码探测与聊天推送策略。",
+    "type": "object",
+    "items": {
+      "output_format": {
+        "description": "成品导出格式",
+        "hint": "mp4 输出带静谧封面与双语字幕的完整视频；audio_only 仅导出无损/高码率双耳音频；both 同时保留两者。",
+        "type": "string",
+        "options": [
+          "mp4",
+          "audio_only",
+          "both"
+        ],
+        "labels": [
+          "完整双耳字幕视频 (.mp4)",
+          "纯享双耳音频 (.wav / .m4a)",
+          "视频与纯享音频双输出 (both)"
+        ],
+        "default": "mp4"
+      },
+      "resolution": {
+        "description": "视频输出分辨率",
+        "hint": "720p 兼具清晰度与 QQ 秒传体积，1080p 适合大屏与收藏，480p 渲染最快且体积最小。",
+        "type": "string",
+        "options": [
+          "480p",
+          "720p",
+          "1080p"
+        ],
+        "labels": [
+          "480p 轻量便携 (854×480)",
+          "720p 均衡高清 · 推荐 (1280×720)",
+          "1080p 影院臻享 (1920×1080)"
+        ],
+        "default": "720p"
+      },
+      "video_fps": {
+        "description": "视频帧率（FPS）",
+        "hint": "ASMR 慢速呼吸画面推荐 24 FPS，兼顾电影丝滑感与极小体积。",
+        "type": "int",
+        "options": [
+          15,
+          24,
+          30
+        ],
+        "labels": [
+          "15 FPS（超轻体积）",
+          "24 FPS（电影柔顺推荐）",
+          "30 FPS（高帧细腻）"
+        ],
+        "default": 24
+      },
+      "video_crf": {
+        "description": "视频画质压缩等级（CRF / CQ）",
+        "hint": "范围 16–30；数值越小画质越高但体积越大，推荐 22–24。",
+        "type": "int",
+        "slider": {
+          "min": 16,
+          "max": 30,
+          "step": 1
+        },
+        "default": 23
+      },
+      "audio_bitrate_kbps": {
+        "description": "AAC 立体声音频码率（kbps）",
+        "hint": "范围 96–320 kbps；192–256 kbps 可充分保留双耳空间相位与气声高频细节。",
+        "type": "int",
+        "slider": {
+          "min": 96,
+          "max": 320,
+          "step": 16
+        },
+        "default": 192
+      },
+      "target_lufs": {
+        "description": "EBU R128 目标综合响度（LUFS）",
+        "hint": "范围 -24.0 至 -12.0 LUFS；深夜戴耳机哄睡强烈推荐 -19 至 -17 LUFS，平稳防惊醒。",
+        "type": "float",
+        "slider": {
+          "min": -24.0,
+          "max": -12.0,
+          "step": 0.5
+        },
+        "default": -18.0
+      },
+      "true_peak_dbtp": {
+        "description": "最大真峰值上限（dBTP）",
+        "hint": "范围 -3.0 至 -0.5 dBTP；默认 -1.5 dBTP 留足编码余量，彻底杜绝 AAC 压缩削波爆音。",
+        "type": "float",
+        "slider": {
+          "min": -3.0,
+          "max": -0.5,
+          "step": 0.1
+        },
+        "default": -1.5
+      },
+      "encoder_preference": {
+        "description": "H.264 视频编码器偏好",
+        "hint": "auto 会自动实测 NVENC / QSV / AMF 硬件加速并在无独显时无缝回退 libx264。",
+        "type": "string",
+        "options": [
+          "auto",
+          "nvenc",
+          "qsv",
+          "amf",
+          "libx264"
+        ],
+        "labels": [
+          "Auto / 自动探测最优硬件加速（推荐）",
+          "NVIDIA NVENC (h264_nvenc)",
+          "Intel QuickSync (h264_qsv)",
+          "AMD AMF (h264_amf)",
+          "CPU 软编码 (libx264)"
+        ],
+        "default": "auto"
+      },
+      "ffmpeg_path": {
+        "description": "FFmpeg 可执行文件路径（留空自动探测）",
+        "hint": "留空将自动探测 D:\\ffmpeg\\bin\\ffmpeg.exe 与系统 PATH；如安装在自定义目录可填写完整路径。",
+        "type": "string",
+        "default": ""
+      },
+      "auto_deliver_chat": {
+        "description": "渲染完成后自动推送成品到当前聊天",
+        "hint": "开启后，通过 QQ / 聊天发起的制作任务完成后会自动发送成品视频或音频文件。",
+        "type": "bool",
+        "default": true
+      },
+      "deliver_progress_notices": {
+        "description": "聊天中发送关键阶段进度提示",
+        "hint": "默认关闭以保持私聊角色沉浸感（WebUI 画廊自带实时进度条）；开启后会在配音与封装阶段发送系统进度提示。",
+        "type": "bool",
+        "default": false
+      },
+      "max_chat_file_mb": {
+        "description": "聊天直传最大文件体积限制（MB，0=不人为设限）",
+        "hint": "0 = 不人为设限（遵循真实平台上限，例如 QQ / SnowLuma 支持最高 1.5 GB 在线视频直传与 4 GB 离线文件；仅需在弱网或特定平台主动限制时手动填入大于 0 的 MB 数）。",
+        "type": "int",
+        "slider": {
+          "min": 0,
+          "max": 4096,
+          "step": 10
+        },
+        "default": 0
+      }
+    }
+  },
+  "performance": {
+    "description": "性能与缓存",
+    "hint": "控制异步渲染队列并发度、每句 SHA-256 断点续传缓存周期与临时文件清理。",
+    "type": "object",
+    "items": {
+      "max_concurrent_jobs": {
+        "description": "同时执行的最大渲染任务数",
+        "hint": "范围 1–8；控制后台同时进行的 ASMR 渲染作业数，避免低内存机器资源争用。",
+        "type": "int",
+        "slider": {
+          "min": 1,
+          "max": 8,
+          "step": 1
+        },
+        "default": 2
+      },
+      "tts_concurrency": {
+        "description": "单任务并发 TTS 配音请求数",
+        "hint": "范围 1–8；适度并发可大幅缩短长篇 ASMR 合成耗时，过高可能触发部分 TTS 服务限流。",
+        "type": "int",
+        "slider": {
+          "min": 1,
+          "max": 8,
+          "step": 1
+        },
+        "default": 3
+      },
+      "enable_segment_checkpoint": {
+        "description": "启用分段 SHA-256 断点续传缓存",
+        "hint": "强烈建议开启：每个已配音分镜落盘缓存，断网续跑、微调耳位或单句重录时跳过未变动片段。",
+        "type": "bool",
+        "default": true
+      },
+      "cache_retention_days": {
+        "description": "分段缓存与历史成品保留天数",
+        "hint": "范围 1–365 天；超出期限的旧分段缓存将在清理周期中自动回收磁盘空间。",
+        "type": "int",
+        "slider": {
+          "min": 1,
+          "max": 365,
+          "step": 1
+        },
+        "default": 30
+      },
+      "keep_intermediate_wav": {
+        "description": "保留母带无损 WAV 中间文件",
+        "hint": "开启后在成品目录保留 48 kHz 立体声母带 .wav，便于二次精修或收藏；关闭可节省磁盘空间。",
+        "type": "bool",
+        "default": false
+      },
+      "temp_cleanup_on_finish": {
+        "description": "渲染结束自动清理临时工作区",
+        "hint": "开启后无论成功、失败或取消都会自动删除 Bokeh 临时帧与中间编码文件，保持目录整洁。",
+        "type": "bool",
+        "default": true
+      }
+    }
+  },
+  "cep": {
+    "description": "陪伴体系联动 CEP v2.5",
+    "hint": "当检测到「我会永远陪着你」(private_companion) 时通过纯字典安全边界自动热升级；未安装陪伴插件时自动静默跳过，零报错零残留。",
+    "type": "object",
+    "items": {
+      "enable_cep_integration": {
+        "description": "启用 CEP v2.5 陪伴体系自动联动",
+        "hint": "总开关：开启后自动响应 on_companion_cep_ready 并按下方细分选项热挂载能力。",
+        "type": "bool",
+        "default": true
+      },
+      "inherit_role_identity": {
+        "description": "自动继承陪伴角色人设与心境",
+        "hint": "通过 role_identity.read / role_context.read 自动带入角色称呼、语气与当下状态，让 ASMR 剧本更贴合人设。",
+        "type": "bool",
+        "default": true
+      },
+      "auto_generate_role_cover": {
+        "description": "自动调用角色一致画图生成专属封面",
+        "hint": "通过 CEP media.image.generate 生成贴合角色当下穿搭与场景氛围的夜景封面，失败时自动回退程序化主题封面。",
+        "type": "bool",
+        "default": true
+      },
+      "cover_image_route": {
+        "description": "封面生图线路偏好",
+        "hint": "auto 跟随陪伴默认顺序，也可指定具体线路如 online:hajimi-gpt26-flare 或 nai",
+        "type": "string",
+        "default": "auto"
+      },
+      "cover_failover_on_timeout": {
+        "description": "封面超时自动切备用线路",
+        "hint": "当首选线路超时未确认（backend_result_unconfirmed）时，跳过已超时线路并按陪伴线路表顺序尝试下一条不同备用线路（绝不重复请求同一超时线路）",
+        "type": "bool",
+        "default": true
+      },
+      "acquire_activity_lease": {
+        "description": "录制与共听期间挂起忙碌租约防打扰",
+        "hint": "通过 activity_lease.manage 告知陪伴内核正在录制或共听 ASMR，避免主动联系消息突然打断氛围。",
+        "type": "bool",
+        "default": true
+      },
+      "record_afterglow_on_complete": {
+        "description": "完成后写入温柔余韵衔接私聊",
+        "hint": "通过 afterglow.record 写入温和的共听余韵，让角色在私聊中自然延续哄睡后的温柔对话。",
+        "type": "bool",
+        "default": true
+      },
+      "register_companion_panel": {
+        "description": "在陪伴小屋挂载快捷入口卡片",
+        "hint": "通过 register_capability_panel 注册「陪伴ASMR」快捷入口与设置槽位；卸载本插件即刻彻底消失，零幽灵界面。",
+        "type": "bool",
+        "default": true
+      },
+      "afterglow_tone_hint": {
+        "description": "余韵衔接语气提示词",
+        "hint": "写入 CEP afterglow 时附带的温和氛围提示，用于指导角色在收听结束后的私聊口吻。",
+        "type": "string",
+        "default": "温柔余韵，自然延续刚才耳畔哄睡后的松弛感"
+      }
+    }
+  },
+  "ai_soundscape": {
+    "description": "AI 声景与素材库",
+    "hint": "配置可插拔 AI Text-to-Audio（支持 302.ai / ElevenLabs / Stability / fal.ai / 自定义 HTTP）、Freesound CC0 在线搜与自定义 KU100 素材上传上限；所有密钥均采用 4 态脱敏保护，绝不明文回传前端。",
+    "type": "object",
+    "items": {
+      "t2a_enabled": {
+        "description": "启用 AI 声景现做（Text-to-Audio）",
+        "hint": "开启并配置下方密钥后，创作工坊与 LLM 导演可根据剧本场景实时生成专属环境底床与拟音并按 SHA-256 持久化缓存，重复提示词零额外费用。",
+        "type": "bool",
+        "default": false
+      },
+      "t2a_provider": {
+        "description": "首选 AI 声景生成引擎",
+        "hint": "国内网络推荐 302.ai 中转预设（elevenlabs_302 或 47 秒长底床 stable_audio_302），也支持直连 ElevenLabs / Stability / fal.ai 或自建 custom_http 接口。",
+        "type": "string",
+        "options": [
+          "elevenlabs_302",
+          "stable_audio_302",
+          "elevenlabs",
+          "stability",
+          "fal",
+          "custom_http"
+        ],
+        "labels": [
+          "302.ai · ElevenLabs Sound v2（推荐）(elevenlabs_302)",
+          "302.ai · Stable Audio 47秒长底床 (stable_audio_302)",
+          "ElevenLabs 官方 Sound Effects v2 (elevenlabs)",
+          "Stability AI · Stable Audio 2.5 (stability)",
+          "fal.ai 音效接口 (fal)",
+          "自定义 HTTP / 本地自托管接口 (custom_http)"
+        ],
+        "default": "elevenlabs_302"
+      },
+      "t2a_fallback_provider": {
+        "description": "备用 AI 声景容灾引擎（可选）",
+        "hint": "当首选 T2A 引擎失败、超时或触发安全过滤时自动切换的备用引擎；留空则直接回退本地与 CC0 真实素材库。",
+        "type": "string",
+        "options": [
+          "",
+          "stable_audio_302",
+          "elevenlabs_302",
+          "elevenlabs",
+          "stability",
+          "fal",
+          "custom_http"
+        ],
+        "labels": [
+          "不启用备用引擎（直接回退 CC0 素材库）",
+          "302.ai · Stable Audio 47秒长底床 (stable_audio_302)",
+          "302.ai · ElevenLabs Sound v2 (elevenlabs_302)",
+          "ElevenLabs 官方 Sound Effects v2 (elevenlabs)",
+          "Stability AI · Stable Audio 2.5 (stability)",
+          "fal.ai 音效接口 (fal)",
+          "自定义 HTTP / 本地自托管接口 (custom_http)"
+        ],
+        "default": ""
+      },
+      "t2a_api_key": {
+        "description": "AI 声景 API 密钥（安全脱敏）",
+        "hint": "仅保存在本机服务端配置中，前端永不回传明文；留空保存不会覆盖已保存密钥，需移除请点击「清除密钥」。",
+        "type": "string",
+        "default": ""
+      },
+      "t2a_base_url": {
+        "description": "自定义 T2A 接口 Base URL（留空使用预设默认）",
+        "hint": "留空自动使用所选引擎默认 HTTPS 地址（如 https://api.302.ai）；使用第三方中转或自托管模型时可填写自定义接口地址。",
+        "type": "string",
+        "default": ""
+      },
+      "t2a_auth_header_mode": {
+        "description": "T2A 鉴权请求头模式",
+        "hint": "auto 自动按引擎与域名适配（302.ai / Stability 用 Bearer，ElevenLabs 官方用 xi-api-key，fal.ai 用 Key）；中转服务若需强制指定可手动切换。",
+        "type": "string",
+        "options": [
+          "auto",
+          "bearer",
+          "xi-api-key",
+          "fal_key"
+        ],
+        "labels": [
+          "自动按引擎与域名适配 (auto)",
+          "Authorization: Bearer <key> (bearer)",
+          "xi-api-key: <key> (xi-api-key)",
+          "Authorization: Key <key> (fal_key)"
+        ],
+        "default": "auto"
+      },
+      "t2a_model_id": {
+        "description": "T2A 模型 ID",
+        "hint": "留空自动按所选引擎选用默认模型（如 eleven_text_to_sound_v2 / stable-audio-2.5 / fal-ai/elevenlabs/sound-effects/v2）；切换自建服务或特定模型时可手动指定。",
+        "type": "string",
+        "default": ""
+      },
+      "t2a_prompt_influence": {
+        "description": "T2A 提示词贴合强度",
+        "hint": "范围 0.00–1.00；控制 ElevenLabs / fal 生成结果对提示词细节的遵循程度，默认 0.45 兼顾自然质感与准确度。",
+        "type": "float",
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "default": 0.45
+      },
+      "t2a_default_loop_sec": {
+        "description": "AI 声景默认单段生成时长（秒）",
+        "hint": "范围 5.0–190.0 秒；默认 30.0 秒（ElevenLabs v2 最高支持 30 秒，Stable Audio 302 支持 47 秒，Stability 支持 190 秒，超长作品自动多周期无缝循环）。",
+        "type": "float",
+        "slider": {
+          "min": 5.0,
+          "max": 190.0,
+          "step": 1.0
+        },
+        "default": 30.0
+      },
+      "t2a_timeout_sec": {
+        "description": "AI 声景生成请求超时（秒）",
+        "hint": "范围 10.0–300.0 秒；长底床音频生成耗时较高，默认 90 秒防止过早中断。",
+        "type": "float",
+        "slider": {
+          "min": 10.0,
+          "max": 300.0,
+          "step": 5.0
+        },
+        "default": 90.0
+      },
+      "freesound_api_key": {
+        "description": "Freesound CC0 API 密钥（可选，安全脱敏）",
+        "hint": "可选填写免费申请的 Freesound API v2 Token，在「声源库 → Freesound CC0 在线搜」一键检索并缓存 192 kbps CC0 真实环境音与拟音。",
+        "type": "string",
+        "default": ""
+      },
+      "max_asset_upload_mb": {
+        "description": "自定义音频素材单文件上传上限（MB）",
+        "hint": "范围 5–500 MB；限制在 WebUI 声源库导入本地 KU100 双耳触发音或长段 48kHz 无损 FLAC/WAV 环境音时的单文件体积，默认 100 MB。",
+        "type": "int",
+        "slider": {
+          "min": 5,
+          "max": 500,
+          "step": 5
+        },
+        "default": 100
+      }
+    }
+  }
+}

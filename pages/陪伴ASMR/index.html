@@ -1,0 +1,1328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#eef3ec">
+  <link rel="icon" type="image/png" href="./logo.png">
+  <title>陪伴ASMR 2.0 · 3D KU100 近场双耳与声源工坊</title>
+  <script>
+    /* 首帧零闪烁主题引导：自动继承「陪伴小屋」主题或用户上次选择的六套主题之一 */
+    (function () {
+      try {
+        var VALID = {
+          daylight: "light",
+          warm_paper: "light",
+          sage_mist: "light",
+          moonlight: "dark",
+          walnut_night: "dark",
+          starlight_ink: "dark"
+        };
+        var ALIAS = {
+          courtyard: "sage_mist",
+          dawn: "warm_paper",
+          dusk: "daylight",
+          night: "moonlight",
+          walnut: "walnut_night",
+          light: "daylight",
+          dark: "starlight_ink",
+          contrast: "daylight"
+        };
+        var CANVAS = {
+          daylight: "#f7f4ef",
+          warm_paper: "#f4f1ea",
+          sage_mist: "#eef3ec",
+          moonlight: "#141722",
+          walnut_night: "#1b1814",
+          starlight_ink: "#0e111b"
+        };
+        var getStore = function (k) {
+          try { return localStorage.getItem(k); } catch (_) { return null; }
+        };
+        var raw = getStore("asmr-companion-theme") || getStore("companion-v2-theme") || "";
+        var mapped = ALIAS[raw] || raw;
+        var theme = VALID[mapped]
+          ? mapped
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+            ? "starlight_ink"
+            : "warm_paper");
+        var root = document.documentElement;
+        root.dataset.theme = theme;
+        root.style.colorScheme = VALID[theme];
+        var tc = document.querySelector('meta[name="theme-color"]');
+        if (tc && CANVAS[theme]) tc.setAttribute("content", CANVAS[theme]);
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#mainStage">跳到主内容</a>
+
+  <div class="app-shell" id="appShell">
+    <!-- 桌面侧栏导航 / 移动端底部 6 等分悬浮导航 -->
+    <aside class="side-rail" aria-label="工坊主导航">
+      <div class="brand-lockup">
+        <div class="brand-emblem">
+          <img src="./logo.png" alt="陪伴ASMR 图标" width="40" height="40">
+        </div>
+        <div class="brand-copy">
+          <strong>陪伴ASMR 2.0</strong>
+          <span>KU100 3D 近场工坊</span>
+        </div>
+      </div>
+
+      <nav class="rail-nav" role="tablist" aria-label="工坊功能视图">
+        <button type="button" class="nav-item" data-view="gallery" role="tab" aria-selected="true" aria-controls="panel-gallery">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2.5"/><polygon points="10,8.5 15.5,11 10,13.5" fill="currentColor" stroke="none"/><path d="M7 21h10"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">工坊画廊</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">画廊</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="studio" role="tab" aria-selected="false" aria-controls="panel-studio">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9z"/><path d="M19 15l.7 1.7L21.5 17.5l-1.8.8L19 20l-.7-1.7-1.8-.8 1.8-.8z"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">快捷创作</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">创作</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="spatial" role="tab" aria-selected="false" aria-controls="panel-spatial">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="13" width="4" height="7" rx="2"/><rect x="18" y="13" width="4" height="7" rx="2"/><path d="M9.5 14.5a3.5 3.5 0 0 1 5 0"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">双耳与声景</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">双耳</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="assets" role="tab" aria-selected="false" aria-controls="panel-assets">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">声源库</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">声源</span>
+          <span class="nav-count" id="navAssetCount">11</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false" aria-controls="panel-settings">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.2" fill="var(--t-surface)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.2" fill="var(--t-surface)"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="11" cy="17" r="2.2" fill="var(--t-surface)"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">全部配置</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">配置</span>
+          <span class="nav-count" id="navSettingCount">99</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="linkage" role="tab" aria-selected="false" aria-controls="panel-linkage">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.7 5.23"/><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07l1.41-1.41"/></svg>
+          </span>
+          <span class="nav-label nav-label-desktop">陪伴联动</span>
+          <span class="nav-label nav-label-mobile" aria-hidden="true">联动</span>
+          <span class="nav-dot" id="navCepDot" aria-hidden="true"></span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <button type="button" class="rail-search-btn" id="railSearchBtn" aria-label="打开全局配置模糊搜索">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+          <span>搜索 99 项配置与声源</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <div class="rail-runtime-card" id="railRuntimeCard">
+          <div class="runtime-row">
+            <span class="status-led" id="runtimeLed" aria-hidden="true"></span>
+            <strong id="runtimeEncoderLabel">检测运行环境…</strong>
+          </div>
+          <p id="runtimeQueueSummary">正在同步工坊队列状态</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主工作区容器 -->
+    <div class="workspace-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-brand">
+            <img src="./logo.png" alt="陪伴ASMR" width="32" height="32">
+            <span>陪伴ASMR</span>
+          </div>
+          <div class="view-breadcrumb">
+            <span class="crumb-root">陪伴ASMR 2.0</span>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <strong id="currentViewTitle">工坊画廊（作品与播放）</strong>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" class="search-trigger" id="topSearchBtn" aria-label="全局模糊搜索配置、预设与面板 (快捷键 Ctrl+K 或 /)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+            <span class="search-trigger-text">搜配置 / 302 / ku100 / 采耳 / 密钥…</span>
+            <kbd aria-hidden="true">Ctrl+K</kbd>
+          </button>
+
+          <div class="theme-picker-wrap">
+            <button type="button" class="icon-pill-btn" id="themeMenuBtn" aria-haspopup="true" aria-expanded="false" aria-controls="themePopover" aria-label="切换界面主题">
+              <span class="theme-swatch-dot" id="activeThemeDot" aria-hidden="true"></span>
+              <span class="theme-btn-label" id="activeThemeLabel">暖纸手账</span>
+              <svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="theme-popover" id="themePopover" role="menu" aria-label="选择六套视觉主题" hidden>
+              <div class="theme-popover-head">
+                <strong>界面主题</strong>
+                <span>六套护眼画廊色板 · 兼容陪伴小屋</span>
+              </div>
+              <div class="theme-grid" id="themeGrid"></div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-stage" id="mainStage" tabindex="-1">
+        <!-- ============================================================== -->
+        <!-- 视图 1：工坊画廊（作品与播放） #panel-gallery                    -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-gallery" data-panel-id="gallery" data-view-panel="gallery" role="tabpanel" aria-labelledby="galleryHeading">
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">KU100 全 3D 沉浸成品库 · 断点续传与单句重录</p>
+              <h1 id="galleryHeading">工坊画廊</h1>
+              <p class="hero-sub">在线试听 48 kHz 3D 近场双耳音视频、查阅净洗后的纯净双语台本、微调任意单句耳位与演绎风格，或一键发送成品到 QQ。</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-secondary" id="refreshGalleryBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                <span>刷新作品</span>
+              </button>
+              <button type="button" class="btn btn-primary" id="galleryGoStudioBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <span>新建 ASMR 作品</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 实时渲染进度条 -->
+          <div class="active-render-strip" id="activeRenderStrip" hidden aria-live="polite">
+            <div class="render-strip-top">
+              <div class="render-strip-meta">
+                <span class="pill pill-accent" id="renderStagePill">配音合成中</span>
+                <strong id="renderJobTitle">正在制作…</strong>
+                <span class="render-stream-badge" id="renderStreamMode">实时推送</span>
+              </div>
+              <div class="render-strip-actions">
+                <span class="mono-stat" id="renderSegmentCounter">0 / 0 句</span>
+                <span class="mono-stat" id="renderEtaLabel">预计 --</span>
+                <button type="button" class="btn btn-danger btn-sm" id="cancelActiveJobBtn">取消渲染</button>
+              </div>
+            </div>
+            <div class="progress-rail" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="renderProgressBar">
+              <div class="progress-fill" id="renderProgressFill" style="width:0%"></div>
+            </div>
+            <p class="render-strip-msg" id="renderProgressMsg">正在准备分镜与声学参数…</p>
+          </div>
+
+          <!-- 当前选中的作品影院播放器 -->
+          <div class="theater-card" id="galleryTheater" hidden>
+            <div class="theater-media">
+              <div class="theater-aspect" id="theaterMediaWrap"></div>
+            </div>
+            <div class="theater-info">
+              <div class="theater-head">
+                <div class="theater-badges" id="theaterBadges"></div>
+                <h2 id="theaterTitle">未选择作品</h2>
+                <p class="theater-subtitle" id="theaterSubtitle"></p>
+              </div>
+              <div class="theater-metrics" id="theaterMetrics"></div>
+              <div class="theater-deliver-bar" id="theaterDeliverBar">
+                <label class="field-box theater-target-field">
+                  <span class="field-label">推送目标会话</span>
+                  <select id="deliverTargetSelect" aria-label="选择推送目标会话">
+                    <option value="">自动检测推送目标…</option>
+                  </select>
+                </label>
+                <input type="text" id="deliverCustomUmoInput" class="theater-custom-umo" hidden placeholder="例如：onebot_qq:FriendMessage:123456" aria-label="自定义推送目标会话 UMO">
+                <label class="inline-check theater-md-toggle">
+                  <input type="checkbox" id="deliverIncludeMdToggle">
+                  <span>同时附带双语剧本 (.md)</span>
+                </label>
+              </div>
+              <div class="theater-actions">
+                <button type="button" class="btn btn-primary" id="deliverQqBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                  <span>发送到 QQ</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="openRerecordBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  <span>单句微调与重录</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="openRegenerateCoverBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <span>重绘角色封面</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="openUploadCoverBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span>上传自定义封面</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="openScriptBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                  <span>双语剧本 (.md)</span>
+                </button>
+                <a class="btn btn-ghost" id="downloadMediaLink" href="#" download>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>下载成品</span>
+                </a>
+                <button type="button" class="btn btn-danger" id="deleteJobBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                  <span>删除作品</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 筛选与画廊网格 -->
+          <div class="gallery-toolbar">
+            <div class="segmented-tabs" role="tablist" aria-label="按作品状态筛选">
+              <button type="button" class="seg-btn is-active" data-job-filter="all" aria-pressed="true">全部作品</button>
+              <button type="button" class="seg-btn" data-job-filter="completed" aria-pressed="false">已完成</button>
+              <button type="button" class="seg-btn" data-job-filter="active" aria-pressed="false">渲染中</button>
+            </div>
+            <span class="gallery-count" id="galleryCountLabel">共 0 部作品</span>
+          </div>
+
+          <div class="gallery-grid" id="galleryGrid"></div>
+          <div class="empty-card" id="galleryEmpty" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="13" width="4" height="7" rx="2"/><rect x="18" y="13" width="4" height="7" rx="2"/></svg>
+            </div>
+            <h3>画廊里还没有作品</h3>
+            <p>前往「快捷创作」挑选一套预设配方或编排你的定制 3D 声景，只需几步即可合成 48 kHz 纽曼 KU100 双耳作品。</p>
+            <button type="button" class="btn btn-primary" id="emptyGoStudioBtn">去创作第一部作品</button>
+          </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- 视图 2：快捷创作、预设与声音导演台 #panel-studio + #panel-presets  -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-studio" data-panel-id="studio" data-view-panel="studio" role="tabpanel" aria-labelledby="studioHeading" hidden>
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">四大声学预设 · 声音导演级耳语与定点 3D 触发音编排</p>
+              <h1 id="studioHeading">快捷创作与导演台</h1>
+              <p class="hero-sub">选择声学预设或载入我的配方，精细编排每句耳语风格、气声吐息、贴近/远离距离、仰角与分镜锚定 3D 触发音。</p>
+            </div>
+            <div class="hero-actions">
+              <span class="pill pill-neutral mono-stat" id="studioEstimatePill">预计约 0 分 24 秒 · 2 句分镜</span>
+              <button type="button" class="btn btn-primary" id="startRenderBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+                <span>开始合成</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 四大预设画廊卡片 (#panel-presets) -->
+          <div class="section-block" id="panel-presets" data-panel-id="presets">
+            <div class="block-head">
+              <h2>精选场景预设</h2>
+              <p>点击预设立即载入对应的 3D KU100 贴耳距离、恒定声景配方、柔光字幕与示范分镜。</p>
+            </div>
+            <div class="preset-grid" id="presetGrid"></div>
+
+            <!-- 我的配方（保存 / 载入 / 删除 / JSON 导入导出） -->
+            <div class="recipes-bar" id="recipesBar">
+              <div class="recipes-bar-head">
+                <div>
+                  <h3>我的配方</h3>
+                  <p>把喜欢的分镜、声景推子与 3D 触发音编排存成个人配方，随时一键复用或分享 JSON。</p>
+                </div>
+                <div class="recipes-bar-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="saveRecipeBtn">保存当前配方</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="exportRecipeBtn">导出 JSON</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="importRecipeBtn">导入 JSON</button>
+                </div>
+              </div>
+              <div class="recipes-list" id="recipesList">
+                <span class="setting-bounds-note">暂未保存个人配方，点击下方或操作栏中的「保存当前配方」即可收藏当前编排。</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 创作基础参数条 -->
+          <div class="studio-meta-card">
+            <div class="studio-meta-grid">
+              <label class="field-box">
+                <span class="field-label">作品标题</span>
+                <input type="text" id="studioTitleInput" placeholder="例如：「星光耳语」今夜慢慢入睡" value="「星光耳语」耳畔哄睡">
+              </label>
+              <label class="field-box">
+                <span class="field-label">语言搭配</span>
+                <select id="studioLangSelect">
+                  <option value="ja-zh">日语语音 + 中文译文 (ja-zh)</option>
+                  <option value="zh-ja">中文语音 + 日语译文 (zh-ja)</option>
+                  <option value="zh-only">纯中文耳语 (zh-only)</option>
+                  <option value="ja-only">纯日语耳语 (ja-only)</option>
+                  <option value="en-zh">英语语音 + 中文译文 (en-zh)</option>
+                </select>
+              </label>
+              <label class="field-box">
+                <span class="field-label">目标时长（分钟，不设硬上限）</span>
+                <div class="input-with-unit">
+                  <input type="number" id="studioDurationInput" min="1" step="1" value="15">
+                  <span class="unit-tag">分钟</span>
+                </div>
+              </label>
+              <label class="field-box">
+                <span class="field-label">角色署名（可选）</span>
+                <input type="text" id="studioRoleInput" placeholder="留空自动跟随陪伴角色">
+              </label>
+            </div>
+            <div class="studio-meta-foot">
+              <label class="inline-check">
+                <input type="checkbox" id="studioAutoDeliver" checked>
+                <span>渲染完成后自动推送成品到当前 QQ / 聊天窗口</span>
+              </label>
+              <div class="studio-quick-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="loadPresetSegmentsBtn">重载预设示范分镜</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="goAssetsFromStudioBtn">浏览声源库</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="goSpatialFromStudioBtn">去调节声景与双耳</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 可折叠：自定义声景层与定点 3D 触发音编排 -->
+          <details class="director-composer" id="directorComposer">
+            <summary class="director-composer-summary">
+              <div class="director-summary-copy">
+                <strong>自定义声景与定点 3D 触发音编排</strong>
+                <span>挂载本地/CC0/AI 声景层（audio_layers）与锚定分镜句的采耳、擦音、翻书、棉被 3D 触发音（foley_cues）</span>
+              </div>
+              <span class="pill pill-accent mono-stat" id="directorComposerCount">0 声景层 · 0 触发音</span>
+            </summary>
+
+            <div class="director-composer-body">
+              <div class="composer-subblock">
+                <div class="composer-subhead">
+                  <div>
+                    <h3>自定义声景底床层（audio_layers）</h3>
+                    <p>支持选用声源库中已就绪的真实无损录音（支持原生双耳直通）或填写 AI 声景提示词，自动多周期无缝循环。</p>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="addAudioLayerBtn">+ 添加声景层</button>
+                </div>
+                <div class="composer-list" id="audioLayersList">
+                  <p class="composer-empty">尚未挂载额外声景层（渲染时将自动按预设偏好使用真实 CC0 或程序化底床）。</p>
+                </div>
+              </div>
+
+              <div class="composer-subblock">
+                <div class="composer-subhead">
+                  <div>
+                    <h3>分镜锚定 3D 触发音轨（foley_cues）</h3>
+                    <p>按句号锚定（句前 / 句中 / 句后停顿）精准触发，杜绝时间戳错位与字幕漂移，支持独立左右耳翻转（mirror_ears）。</p>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="addFoleyCueBtn">+ 添加 3D 触发音</button>
+                </div>
+                <div class="composer-list" id="foleyCuesList">
+                  <p class="composer-empty">尚未编排定点 3D 触发音，点击下方或操作栏中的「+ 添加 3D 触发音」或从「声源库」一键加入。</p>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- 可视化分镜与耳位轨道编辑器 -->
+          <div class="storyboard-section" id="panel-storyboard">
+            <div class="block-head block-head-row">
+              <div>
+                <h2>双语分镜与 3D 耳位轨道编辑器</h2>
+                <p>逐句编排台词、演绎风格（耳语/气声/温柔低语）、呼吸演绎提示、左右扫耳轨迹、贴近/远离距离与垂直仰角。</p>
+              </div>
+              <button type="button" class="btn btn-secondary" id="addSegmentBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <span>新增分镜句</span>
+              </button>
+            </div>
+
+            <div class="storyboard-list" id="storyboardList"></div>
+          </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- 视图 3：实时 3D 双耳与恒定声景混音 #panel-spatial                -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-spatial" data-panel-id="spatial" data-view-panel="spatial" role="tabpanel" aria-labelledby="spatialHeading" hidden>
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">零延迟实时 WebAudio HRTF 3D 试听舞台 · 恒定 ASMR 声学混音</p>
+              <h1 id="spatialHeading">3D 双耳与声景混音</h1>
+              <p class="hero-sub">戴上耳机点击「开始实时 3D 耳机试听」，在雷达舞台直接拖动体验真 3D 环绕、仰角与贴耳温暖度，并调节恒定 ASMR 房间声学。</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-secondary" id="saveMixerToConfigBtn">保存为默认配方</button>
+              <button type="button" class="btn btn-primary" id="previewSoundscapeBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+                <span id="previewBtnText">一键试听 5 秒声景</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="spatial-grid">
+            <!-- 左：实时 3D WebAudio HRTF 双耳头模舞台 -->
+            <div class="studio-card panner-card">
+              <div class="card-head">
+                <div>
+                  <h2>实时 3D 双耳耳机试听舞台</h2>
+                  <p>拖拽声源点或按方向键实时改变 WebAudio HRTF 空间坐标，零延迟平滑过渡无拉链杂音。</p>
+                </div>
+                <span class="pill pill-accent mono-stat" id="pannerSummaryPill">0° · 0° · 0.28m</span>
+              </div>
+
+              <!-- 实时 3D 试听核心控制栏 -->
+              <div class="live3d-toolbar">
+                <button type="button" class="btn btn-primary" id="live3dAuditionBtn" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="13" width="4" height="7" rx="2"/><rect x="18" y="13" width="4" height="7" rx="2"/></svg>
+                  <span id="live3dAuditionBtnText">开始实时 3D 耳机试听</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="sweepDemoBtn">自动绕耳巡航</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="live3dResetSourceBtn">切回校准声源</button>
+              </div>
+
+              <div class="live3d-source-strip">
+                <div class="live3d-source-meta">
+                  <span class="pill pill-ok" id="live3dModeBadge">模式: KU100+DVF</span>
+                  <span class="live3d-source-name" id="live3dSourceLabel">声源：内置耳语校准声源（无需网络）</span>
+                </div>
+                <div class="live3d-mirror-wrap">
+                  <span class="live3d-mirror-label">左右耳翻转 (mirror_ears)</span>
+                  <button type="button" class="toggle-switch" id="live3dMirrorEarsBtn" role="switch" aria-checked="false" aria-label="左右耳翻转 mirror_ears">
+                    <span class="switch-track"></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="binaural-stage-wrap">
+                <svg class="binaural-svg" id="binauralStageSvg" viewBox="0 0 360 250" role="application" aria-label="3D 双耳声场极坐标交互舞台">
+                  <defs>
+                    <radialGradient id="sourceGlowGrad" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="var(--t-stage-accent)" stop-opacity="0.95"/>
+                      <stop offset="55%" stop-color="var(--t-stage-accent)" stop-opacity="0.32"/>
+                      <stop offset="100%" stop-color="var(--t-stage-accent)" stop-opacity="0"/>
+                    </radialGradient>
+                  </defs>
+                  <!-- 半圆距离同心环（0.25m / 0.60m / 1.00m / 1.50m） -->
+                  <g class="radar-grid" stroke="var(--t-stage-grid)" fill="none" stroke-width="1">
+                    <path d="M 30 210 A 150 150 0 0 1 330 210" stroke-dasharray="4 4"/>
+                    <path d="M 68 210 A 112 112 0 0 1 292 210" stroke-dasharray="3 4"/>
+                    <path d="M 106 210 A 74 74 0 0 1 254 210" stroke-dasharray="2 3"/>
+                    <path d="M 142 210 A 38 38 0 0 1 218 210"/>
+                    <line x1="180" y1="210" x2="180" y2="54"/>
+                    <line x1="180" y1="210" x2="50" y2="135"/>
+                    <line x1="180" y1="210" x2="310" y2="135"/>
+                    <line x1="24" y1="210" x2="336" y2="210"/>
+                  </g>
+                  <!-- 刻度标注 -->
+                  <g class="radar-labels" fill="var(--t-stage-text)" font-size="11" opacity="0.78">
+                    <text x="16" y="205">L -90°</text>
+                    <text x="180" y="42" text-anchor="middle">0° 正前</text>
+                    <text x="344" y="205" text-anchor="end">R +90°</text>
+                    <text x="184" y="176" font-size="10">0.25m</text>
+                    <text x="184" y="138" font-size="10">0.60m</text>
+                    <text x="184" y="100" font-size="10">1.00m</text>
+                    <text x="184" y="68" font-size="10">1.50m</text>
+                  </g>
+                  <!-- 动态 ITD/ILD 声波引导弧 -->
+                  <path id="itdLeftArc" fill="none" stroke="var(--t-stage-accent)" stroke-width="2" stroke-opacity="0.72" stroke-dasharray="5 3"/>
+                  <path id="itdRightArc" fill="none" stroke="var(--t-stage-accent)" stroke-width="2" stroke-opacity="0.72" stroke-dasharray="5 3"/>
+                  <line id="sourceVectorLine" x1="180" y1="210" x2="180" y2="120" stroke="var(--t-stage-accent)" stroke-width="1.6" stroke-opacity="0.65"/>
+
+                  <!-- 俯视听者头模轮廓（左右耳 + 鼻尖朝前） -->
+                  <g class="listener-head" transform="translate(180,210)">
+                    <ellipse cx="-20" cy="0" rx="4.5" ry="9" fill="var(--t-stage-accent-soft)" stroke="var(--t-stage-accent)" stroke-width="1.4"/>
+                    <ellipse cx="20" cy="0" rx="4.5" ry="9" fill="var(--t-stage-accent-soft)" stroke="var(--t-stage-accent)" stroke-width="1.4"/>
+                    <path d="M -5 -18 L 0 -25 L 5 -18 Z" fill="var(--t-stage-accent)"/>
+                    <circle cx="0" cy="0" r="19" fill="var(--t-stage-bg)" stroke="var(--t-stage-text)" stroke-width="1.8" stroke-opacity="0.82"/>
+                    <circle cx="0" cy="0" r="3" fill="var(--t-stage-accent)"/>
+                  </g>
+
+                  <!-- 可拖拽发光声源节点 -->
+                  <g id="binauralSourceNode" class="binaural-orb" tabindex="0" role="slider" aria-label="双耳声源方位与距离控制点" aria-valuemin="-90" aria-valuemax="90" aria-valuenow="0" aria-valuetext="正前 0 度，仰角 0 度，距离 0.28 米">
+                    <circle id="sourceHalo" cx="180" cy="148" r="26" fill="url(#sourceGlowGrad)"/>
+                    <circle id="sourceRing" cx="180" cy="148" r="14" fill="var(--t-stage-bg)" stroke="var(--t-stage-accent)" stroke-width="2.5"/>
+                    <circle id="sourceCore" cx="180" cy="148" r="5.5" fill="var(--t-stage-accent)"/>
+                  </g>
+                </svg>
+              </div>
+
+              <!-- 实时物理声学读数（方位 / 仰角 / 距离 / ITD / ILD） -->
+              <div class="acoustic-readouts acoustic-readouts-5">
+                <div class="readout-tile">
+                  <span>方位角</span>
+                  <strong class="mono-stat" id="readoutAzimuth">0°（正中）</strong>
+                </div>
+                <div class="readout-tile">
+                  <span>垂直仰角</span>
+                  <strong class="mono-stat" id="readoutElevation">0°（耳平）</strong>
+                </div>
+                <div class="readout-tile">
+                  <span>贴耳距离</span>
+                  <strong class="mono-stat" id="readoutDistance">0.28 m</strong>
+                </div>
+                <div class="readout-tile">
+                  <span>时间差 ITD</span>
+                  <strong class="mono-stat" id="readoutItd">0 µs</strong>
+                </div>
+                <div class="readout-tile">
+                  <span>声级差 ILD</span>
+                  <strong class="mono-stat" id="readoutIld">0.0 dB</strong>
+                </div>
+              </div>
+
+              <div class="panner-quick-bar">
+                <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="-65,0.20,0">左耳贴近</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="0,0.28,15">俯身轻语</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="65,0.20,0">右耳贴近</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="0,0.28,0">归位正中</button>
+              </div>
+
+              <div class="panner-sliders">
+                <label class="mini-fader">
+                  <span>垂直仰角（-45°..+45°）</span>
+                  <input type="range" id="pannerElevation" min="-45" max="45" step="1" value="0">
+                  <output class="mono-stat" id="pannerElevationVal">0°</output>
+                </label>
+                <label class="mini-fader">
+                  <span>声像左右宽度倍率</span>
+                  <input type="range" id="mixerPanWidth" min="0" max="1" step="0.01" value="1">
+                  <output class="mono-stat" id="mixerPanWidthVal">1.00×</output>
+                </label>
+                <label class="mini-fader">
+                  <span>230 Hz 近场低频温暖</span>
+                  <input type="range" id="mixerWarmth" min="0" max="6" step="0.1" value="3">
+                  <output class="mono-stat" id="mixerWarmthVal">3.0 dB</output>
+                </label>
+                <label class="mini-fader">
+                  <span>6.8 kHz 动态齿音柔化</span>
+                  <input type="range" id="mixerDeesser" min="0" max="1" step="0.01" value="0.55">
+                  <output class="mono-stat" id="mixerDeesserVal">0.55</output>
+                </label>
+              </div>
+            </div>
+
+            <!-- 右：恒定 ASMR 声学 + 自然声景混音台 -->
+            <div class="studio-card mixer-card">
+              <div class="card-head">
+                <div>
+                  <h2>恒定 ASMR 声学与声景混音台</h2>
+                  <p>优先使用真实无损 CC0/本地素材，以中置静默频谱让位替代抽吸闪避，保持雨声与环境音稳定呼吸。</p>
+                </div>
+                <span class="pill pill-ok" id="previewAudioState">待机</span>
+              </div>
+
+              <div class="acoustics-callout" role="note">
+                <strong>为什么默认闪避深度为 0.0 dB？</strong>
+                <p>真实高保真 ASMR 需要环境音底床如细雨或壁炉般恒定平稳；传统播客闪避会在每句耳语起落时产生刺耳的“抽吸呼吸感”。V2.0 默认启用「恒定环境音 + 中置静默频谱让位（M/S Carve）」，只在中置人声区轻雕 2.5 dB，两侧雨幕丝毫不抖动。</p>
+              </div>
+
+              <!-- Constant ASMR Acoustics 专属控制区 -->
+              <div class="acoustics-v2-grid">
+                <label class="field-box">
+                  <span class="field-label">混音模式（mix_mode）</span>
+                  <select id="mixerMixMode">
+                    <option value="constant_carve" selected>恒定环境音 + 静默频谱让位 [默认]</option>
+                    <option value="constant_flat">纯恒定环境底床 (constant_flat)</option>
+                    <option value="podcast_ducking">传统播客闪避 (podcast_ducking)</option>
+                  </select>
+                </label>
+                <label class="field-box">
+                  <span class="field-label">共享房间早期反射（room_preset）</span>
+                  <select id="mixerRoomPreset">
+                    <option value="warm_bedroom" selected>温暖卧室 (warm_bedroom)</option>
+                    <option value="wooden_cabin">木质小屋 (wooden_cabin)</option>
+                    <option value="quiet_studio">安静录音室 (quiet_studio)</option>
+                    <option value="off">关闭房间反射 (off)</option>
+                  </select>
+                </label>
+                <label class="field-box">
+                  <span class="field-label">中置频谱让位深度 <strong class="mono-stat" id="mixerMsCarveVal">-2.5 dB</strong></span>
+                  <input type="range" id="mixerMsCarveDepth" min="-6" max="0" step="0.5" value="-2.5">
+                </label>
+                <div class="field-box acoustics-switch-box">
+                  <span class="field-label">优先使用真实录音素材</span>
+                  <div class="acoustics-switch-row">
+                    <span class="setting-bounds-note">开启后优先调用 CC0 无损实录</span>
+                    <button type="button" class="toggle-switch" id="mixerPreferRealAssets" role="switch" aria-checked="true" aria-label="优先使用真实录音素材">
+                      <span class="switch-track"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mixer-preset-row" id="mixerPresetChips" aria-label="载入预设声景配方"></div>
+
+              <div class="fader-stack" id="soundscapeFaderStack"></div>
+
+              <div class="preview-player-strip" id="previewPlayerStrip">
+                <div class="preview-wave" id="previewWaveBars" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <div class="preview-controls-inline">
+                  <span id="previewHintText">点击「一键试听 5 秒声景」实时合成当前推子配方</span>
+                  <audio id="soundscapePreviewAudio" controls hidden></audio>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- 视图 4（全新旗舰）：声源与触发音库 #panel-assets                 -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-assets" data-panel-id="assets" data-view-panel="assets" role="tabpanel" aria-labelledby="assetsHeading" hidden>
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">四层混合声源引擎 · KU100 原生双耳保护 · 合法 CC0 · AI 声景现做</p>
+              <h1 id="assetsHeading">声源与触发音库</h1>
+              <p class="hero-sub">导入个人 KU100 采耳 / 擦音 / 口腔音无损素材（自动开启原生双耳直通与左右耳翻转）、一键缓存 CC0 与人头麦头模、或即时生成定制 AI 声景。</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-secondary" id="refreshAssetsBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                <span>刷新声源库</span>
+              </button>
+              <button type="button" class="btn btn-primary" id="assetsGoSpatialBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="13" width="4" height="7" rx="2"/><rect x="18" y="13" width="4" height="7" rx="2"/></svg>
+                <span>前往 3D 试听舞台</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 顶部 4 枚优雅画廊子标签 -->
+          <div class="assets-subtabs" role="tablist" aria-label="声源库功能分栏">
+            <button type="button" class="subtab-btn is-active" data-asset-tab="mine" role="tab" aria-selected="true" aria-controls="assetPane-mine">
+              <span>我的素材与触发音</span>
+              <span class="subtab-badge mono-stat" id="assetTabCountMine">0</span>
+            </button>
+            <button type="button" class="subtab-btn" data-asset-tab="cc0" role="tab" aria-selected="false" aria-controls="assetPane-cc0">
+              <span>CC0 真实录音 &amp; KU100 人头麦下载</span>
+              <span class="subtab-badge mono-stat" id="assetTabCountCc0">0</span>
+            </button>
+            <button type="button" class="subtab-btn" data-asset-tab="t2a" role="tab" aria-selected="false" aria-controls="assetPane-t2a">
+              <span>AI 声景现做试听台</span>
+            </button>
+            <button type="button" class="subtab-btn" data-asset-tab="freesound" role="tab" aria-selected="false" aria-controls="assetPane-freesound">
+              <span>Freesound CC0 在线搜</span>
+            </button>
+          </div>
+
+          <!-- 实时试听浮条（在声源库直接试听任意素材时自动出现） -->
+          <div class="asset-audition-banner" id="assetAuditionBanner" hidden>
+            <div class="asset-audition-info">
+              <span class="pill pill-accent">3D 实时试听中</span>
+              <strong id="assetAuditionTitle">正在试听素材</strong>
+              <span class="mono-stat" id="assetAuditionMode">hrtf_mono</span>
+            </div>
+            <div class="asset-audition-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="assetAuditionOpenStageBtn">在 3D 雷达中拖动</button>
+              <button type="button" class="btn btn-danger btn-sm" id="assetAuditionStopBtn">停止试听</button>
+            </div>
+          </div>
+
+          <!-- 子栏 1：我的素材与触发音 -->
+          <div class="asset-pane" id="assetPane-mine" data-asset-pane="mine" role="tabpanel">
+            <!-- 拖拽 / 文件选择上传卡 -->
+            <div class="upload-card" id="assetUploadDropzone">
+              <div class="upload-card-main">
+                <div class="upload-icon-box" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                </div>
+                <div class="upload-copy">
+                  <h3>拖拽或选择本地音频导入（支持 .wav / .flac / .mp3 / .ogg / .m4a）</h3>
+                  <p>个人 KU100 采耳、擦音、耳舔、口腔音无损录音会自动识别为「原生双耳直通」，绝不降混毁掉原始人头麦耳道声场。</p>
+                </div>
+                <div class="upload-trigger-wrap">
+                  <input type="file" id="assetUploadInput" accept=".wav,.flac,.mp3,.ogg,.m4a,audio/*" hidden>
+                  <button type="button" class="btn btn-primary" id="assetUploadBrowseBtn">选择音频文件上传</button>
+                </div>
+              </div>
+              <div class="upload-options-row">
+                <label class="field-box">
+                  <span class="field-label">素材显示名称（可选）</span>
+                  <input type="text" id="uploadTitleInput" placeholder="留空自动使用文件名">
+                </label>
+                <label class="field-box">
+                  <span class="field-label">触发音分类</span>
+                  <select id="uploadCategorySelect">
+                    <option value="">自动智能识别</option>
+                    <option value="ambience">环境底床</option>
+                    <option value="ear_cleaning">采耳（羽毛/耳勺/棉签）</option>
+                    <option value="ear_brushing">擦音/揉耳</option>
+                    <option value="ear_licking">耳舔</option>
+                    <option value="mouth_sounds">口腔音</option>
+                    <option value="breath">吐息/呼吸</option>
+                    <option value="heartbeat">心音</option>
+                    <option value="fabric">衣料/被窝</option>
+                    <option value="foley">拟音（翻书/水声/钢琴）</option>
+                    <option value="other">其他</option>
+                  </select>
+                </label>
+                <label class="field-box">
+                  <span class="field-label">空间处理模式</span>
+                  <select id="uploadSpatialModeSelect">
+                    <option value="">自动保护判断（推荐）</option>
+                    <option value="passthrough_binaural">原生双耳直通 (passthrough_binaural)</option>
+                    <option value="hrtf_mono">3D 人头麦空间化 (hrtf_mono)</option>
+                    <option value="stereo_bed">立体声底床 (stereo_bed)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <!-- 分类筛选胶囊 + 关键词搜索 -->
+            <div class="assets-filter-toolbar">
+              <div class="category-pills" id="assetCategoryPills" role="group" aria-label="按触发音分类筛选">
+                <button type="button" class="cat-pill is-active" data-asset-cat="all" aria-pressed="true">全部</button>
+                <button type="button" class="cat-pill" data-asset-cat="ambience" aria-pressed="false">环境底床</button>
+                <button type="button" class="cat-pill" data-asset-cat="ear_cleaning" aria-pressed="false">采耳</button>
+                <button type="button" class="cat-pill" data-asset-cat="ear_brushing" aria-pressed="false">擦音/揉耳</button>
+                <button type="button" class="cat-pill" data-asset-cat="ear_licking" aria-pressed="false">耳舔</button>
+                <button type="button" class="cat-pill" data-asset-cat="mouth_sounds" aria-pressed="false">口腔音</button>
+                <button type="button" class="cat-pill" data-asset-cat="breath" aria-pressed="false">吐息</button>
+                <button type="button" class="cat-pill" data-asset-cat="heartbeat" aria-pressed="false">心音</button>
+                <button type="button" class="cat-pill" data-asset-cat="fabric" aria-pressed="false">衣料/被窝</button>
+                <button type="button" class="cat-pill" data-asset-cat="foley" aria-pressed="false">拟音</button>
+              </div>
+              <label class="inline-filter-input assets-search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+                <input type="search" id="assetsSearchInput" placeholder="搜索素材名称、标签、拼音（如 采耳 / 壁炉 / 钢琴）…" autocomplete="off">
+              </label>
+            </div>
+
+            <div class="assets-grid" id="myAssetsGrid"></div>
+            <div class="empty-card" id="myAssetsEmpty" hidden>
+              <h3>当前筛选条件下没有素材</h3>
+              <p>可切换「全部」分类，或直接拖拽上传你的个人 KU100 双耳触发音音频文件。</p>
+            </div>
+          </div>
+
+          <!-- 子栏 2：CC0 真实录音 & KU100 人头麦下载 -->
+          <div class="asset-pane" id="assetPane-cc0" data-asset-pane="cc0" role="tabpanel" hidden>
+            <div class="section-block">
+              <div class="block-head">
+                <h2>3D 人头麦头模实验室（.sofa HRTF 下载）</h2>
+                <p>插件已内置 lossless 纽曼 KU100 3D 头模；如需完整 35 MB SADIE II 原版或 MIT KEMAR / CIPIC 个人耳廓，可一键安全下载至本地缓存。</p>
+              </div>
+              <div class="assets-grid" id="manifestHrtfGrid"></div>
+            </div>
+
+            <div class="section-block">
+              <div class="block-head">
+                <h2>精选合法 CC0-1.0 真实实录声景与触发音</h2>
+                <p>严选 100% 开源可商用的 CC0-1.0 实录音频（USC Craig Smith 无损 FLAC、Kenney RPG、FreePats 钢琴、Wikimedia），绝不含任何版权受限素材。</p>
+              </div>
+              <div class="assets-grid" id="manifestAudioGrid"></div>
+            </div>
+          </div>
+
+          <!-- 子栏 3：AI 声景现做试听台 -->
+          <div class="asset-pane" id="assetPane-t2a" data-asset-pane="t2a" role="tabpanel" hidden>
+            <div class="t2a-notice-banner" id="t2aKeyNotice" hidden>
+              <div class="t2a-notice-copy">
+                <strong>尚未配置 AI 声景 API 密钥（T2A Key）</strong>
+                <p>填入 302.ai（国内直连推荐）、ElevenLabs、Stability AI 或 fal.ai 密钥后，即可用自然语言即时生成定制雨雪、咖啡馆与柔和拟音并自动本地缓存复用。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="t2aJumpKeyBtn">前往配置 API 密钥</button>
+            </div>
+
+            <div class="studio-card t2a-workbench">
+              <div class="card-head">
+                <div>
+                  <h2>AI 声景现做试听台（Text-to-Audio）</h2>
+                  <p>按场景描述一键生成 44.1 / 48 kHz 高保真声景并自动入库；相同提示词命中 SHA-256 本地缓存零成本复用。</p>
+                </div>
+                <span class="pill pill-accent" id="t2aStatusPill">准备就绪</span>
+              </div>
+
+              <div class="t2a-chips-row" aria-label="快捷场景灵感">
+                <span class="t2a-chips-label">灵感速填：</span>
+                <button type="button" class="mixer-preset-chip" data-t2a-prompt="冬夜窗外细雪与极远钢琴，轻柔寒风伴随温暖安静的木屋室内空气感">冬夜窗外细雪与极远钢琴</button>
+                <button type="button" class="mixer-preset-chip" data-t2a-prompt="雨打屋檐与温暖壁炉，窗外绵密细雨配合木柴轻柔噼啪作响">雨打屋檐与温暖壁炉</button>
+                <button type="button" class="mixer-preset-chip" data-t2a-prompt="柔软棉被摩擦，极近距细腻温柔的被褥布料摩挲助眠声">柔软棉被摩擦</button>
+                <button type="button" class="mixer-preset-chip" data-t2a-prompt="静谧咖啡馆，远方轻柔雨声、细微瓷杯轻放与温暖低噪氛围">静谧咖啡馆</button>
+              </div>
+
+              <label class="field-box">
+                <span class="field-label">声景 / 拟音画面描述（支持中文或英文提示词）</span>
+                <textarea id="t2aPromptInput" rows="3" placeholder="例如：冬夜窗外飘落细雪，屋里壁炉微微噼啪作响，极远处有柔和木质钢琴单音…"></textarea>
+              </label>
+
+              <div class="t2a-controls-grid">
+                <label class="field-box">
+                  <span class="field-label">生成服务商</span>
+                  <select id="t2aProviderSelect">
+                    <option value="elevenlabs_302">302.ai · ElevenLabs v2</option>
+                    <option value="stable_audio_302">302.ai · Stable Audio (47s)</option>
+                    <option value="elevenlabs">ElevenLabs 官方</option>
+                    <option value="stability">Stability AI 2.5 (190s)</option>
+                    <option value="fal">fal.ai 按量计费</option>
+                    <option value="custom_http">自定义 HTTP / 本地 MOSS</option>
+                  </select>
+                </label>
+
+                <label class="field-box">
+                  <span class="field-label">生成时长（5–190 秒）</span>
+                  <div class="input-with-unit">
+                    <input type="number" id="t2aDurationInput" min="5" max="190" step="1" value="30">
+                    <span class="unit-tag">秒</span>
+                  </div>
+                </label>
+
+                <label class="field-box">
+                  <span class="field-label">入库分类</span>
+                  <select id="t2aCategorySelect">
+                    <option value="ambience">环境底床</option>
+                    <option value="foley">拟音触发音</option>
+                    <option value="fabric">衣料/被窝</option>
+                    <option value="breath">吐息氛围</option>
+                    <option value="heartbeat">心音</option>
+                    <option value="other">其他</option>
+                  </select>
+                </label>
+
+                <div class="field-box acoustics-switch-box">
+                  <span class="field-label">无缝循环（loop）</span>
+                  <div class="acoustics-switch-row">
+                    <span class="setting-bounds-note">ElevenLabs v2 原生无缝闭环</span>
+                    <button type="button" class="toggle-switch" id="t2aLoopToggle" role="switch" aria-checked="true" aria-label="开启无缝循环 loop">
+                      <span class="switch-track"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="t2a-submit-row">
+                <span class="setting-bounds-note">亲密人头麦类（采耳/耳舔/口腔音）建议使用「我的素材」导入真实录音，零审核拦截且效果最逼真。</span>
+                <button type="button" class="btn btn-primary" id="t2aGenerateBtn">生成并自动入库</button>
+              </div>
+
+              <div class="t2a-result-card" id="t2aResultCard" hidden></div>
+            </div>
+          </div>
+
+          <!-- 子栏 4：Freesound CC0 在线搜 -->
+          <div class="asset-pane" id="assetPane-freesound" data-asset-pane="freesound" role="tabpanel" hidden>
+            <div class="t2a-notice-banner" id="freesoundKeyNotice" hidden>
+              <div class="t2a-notice-copy">
+                <strong>尚未配置 Freesound API Key（可选免费申请）</strong>
+                <p>在「全部配置 → AI 声景与素材库」填写个人 Freesound API v2 Key 后，即可在此直接检索并 1 键缓存全球 CC0 真实实录音频（192 kbps OGG，无需 OAuth）。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="freesoundJumpKeyBtn">前往填写 Freesound 密钥</button>
+            </div>
+
+            <div class="studio-card">
+              <div class="freesound-search-bar">
+                <label class="inline-filter-input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+                  <input type="search" id="freesoundSearchInput" placeholder="输入英文或中文关键词搜索 CC0 实录（如 soft rain, fireplace, page turn, ocean）…" autocomplete="off">
+                </label>
+                <button type="button" class="btn btn-primary" id="freesoundSearchBtn">搜索 CC0 实录</button>
+              </div>
+              <div class="assets-grid" id="freesoundResultsGrid"></div>
+              <div class="empty-card" id="freesoundEmpty">
+                <h3>探索全球 CC0-1.0 开源真实录音</h3>
+                <p>输入关键词点击「搜索 CC0 实录」，结果严格过滤仅保留 <code>Creative Commons 0</code> 授权音频，一键缓存后可离线无限复用。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- 视图 5：全部配置 #panel-settings (9 分组 · 99/99 SSOT + 四态密钥) -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-settings" data-panel-id="settings" data-view-panel="settings" role="tabpanel" aria-labelledby="settingsHeading" hidden>
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">SSOT 单一真相源 · 9 大分组 99 项精细参数 · 四态加密密钥保护</p>
+              <h1 id="settingsHeading">全部配置</h1>
+              <p class="hero-sub">每一项参数均提供通俗中文释义与合理区间；修改后自动校验并防抖保存，按 <kbd>Ctrl+K</kbd> 秒速模糊搜索直达（支持 302 / ku100 / 采耳 / 密钥 / 闪避 / 房间）。</p>
+            </div>
+            <div class="hero-actions">
+              <span class="pill pill-ok" id="configSavePill" aria-live="polite">已同步</span>
+              <button type="button" class="btn btn-secondary" id="resetDefaultsBtn">恢复出厂默认</button>
+              <button type="button" class="btn btn-primary" id="saveConfigNowBtn">立即保存</button>
+            </div>
+          </div>
+
+          <div class="settings-shell">
+            <aside class="settings-toc" aria-label="配置分组快捷目录">
+              <div class="settings-toc-list" id="settingsTocList"></div>
+            </aside>
+
+            <div class="settings-body">
+              <div class="settings-filter-bar">
+                <label class="inline-filter-input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+                  <input type="search" id="settingsInlineFilter" placeholder="当前页快速筛选 99 项配置（支持中文 / 键名 / 拼音 / 302 / ku100）…" autocomplete="off">
+                </label>
+                <span class="mono-stat settings-visible-count" id="settingsVisibleCount">显示 99 / 99 项</span>
+              </div>
+
+              <div class="settings-sections" id="settingsSections"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- 视图 6：陪伴联动（CEP v2.5） #panel-linkage                      -->
+        <!-- ============================================================== -->
+        <section class="view-panel" id="panel-linkage" data-panel-id="linkage" data-view-panel="linkage" role="tabpanel" aria-labelledby="cepHeading" hidden>
+          <div class="panel-hero">
+            <div class="hero-copy">
+              <p class="eyebrow">纯字典零耦合安全边界 · 独立满血 / 热升级联动</p>
+              <h1 id="cepHeading">陪伴联动（CEP v2.5）</h1>
+              <p class="hero-sub">未安装陪伴插件时零报错满血运行；检测到「我会永远陪着你」后自动热升级角色人设、一致封面、忙碌防打扰与余韵记忆。</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-secondary" id="refreshCepBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                <span>重新检测连接</span>
+              </button>
+              <button type="button" class="btn btn-primary" id="jumpCepSettingsBtn">前往联动开关设置</button>
+            </div>
+          </div>
+
+          <div class="cep-hero-card" id="cepHeroCard"></div>
+
+          <div class="section-block">
+            <div class="block-head">
+              <h2>CEP v2.5 六大联动能力矩阵</h2>
+              <p>每项能力均独立降级，且可在「全部配置 → 陪伴体系联动 CEP v2.5」中按需单独开关。</p>
+            </div>
+            <div class="cep-cap-grid" id="cepCapabilityGrid"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- 全局模糊配置搜索 Spotlight 弹窗 (#searchDialog)                         -->
+  <!-- ====================================================================== -->
+  <dialog class="search-dialog" id="searchDialog" aria-label="全局配置模糊搜索">
+    <div class="search-head">
+      <svg class="search-lens" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+      <input
+        type="search"
+        id="searchInput"
+        placeholder="输入中文、英文、302 / ku100 / eryu / caier / miyao / shanbi / ms…"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="搜索配置项、预设或工坊面板"
+        aria-autocomplete="list"
+        aria-controls="searchResults"
+      >
+      <button type="button" class="icon-close-btn" id="searchCloseBtn" aria-label="关闭搜索">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="search-scope-bar">
+      <div class="search-scopes" role="group" aria-label="按类型筛选搜索范围">
+        <button type="button" class="scope-chip is-active" data-search-scope="all" aria-pressed="true">全部 <span data-scope-count="all">110</span></button>
+        <button type="button" class="scope-chip" data-search-scope="setting" aria-pressed="false">配置项 <span data-scope-count="setting">99</span></button>
+        <button type="button" class="scope-chip" data-search-scope="preset" aria-pressed="false">预设 <span data-scope-count="preset">4</span></button>
+        <button type="button" class="scope-chip" data-search-scope="panel" aria-pressed="false">面板 <span data-scope-count="panel">7</span></button>
+      </div>
+      <span class="search-meta-count mono-stat" id="searchCountLabel">共 110 项</span>
+    </div>
+
+    <div class="search-results" id="searchResults" role="listbox" aria-label="搜索结果列表"></div>
+
+    <div class="search-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 直达并聚光高亮 · <kbd>Esc</kbd> 关闭</span>
+      <span class="search-ime-note">支持中文拼音首字母与容错模糊检索</span>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 单句微调与重录抽屉 (#rerecordDrawer)                                    -->
+  <!-- ====================================================================== -->
+  <dialog class="drawer-dialog" id="rerecordDrawer" aria-labelledby="rerecordDrawerTitle">
+    <div class="drawer-head">
+      <div>
+        <span class="eyebrow">SHA-256 分段断点复用 · 未改动的句子无需重录</span>
+        <h2 id="rerecordDrawerTitle">单句微调与重录</h2>
+      </div>
+      <button type="button" class="icon-close-btn" id="closeRerecordBtn" aria-label="关闭单句重录抽屉">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="rerecord-seg-picker">
+        <label class="field-box">
+          <span class="field-label">选择要微调的分镜句子</span>
+          <select id="rerecordSegmentSelect"></select>
+        </label>
+      </div>
+
+      <form id="rerecordForm" class="rerecord-form">
+        <label class="field-box">
+          <span class="field-label">配音朗读台词（text_spoken）</span>
+          <textarea id="rrTextSpoken" rows="2" required></textarea>
+        </label>
+        <label class="field-box">
+          <span class="field-label">主字幕文本（text_subtitle_primary）</span>
+          <input type="text" id="rrSubPrimary">
+        </label>
+        <label class="field-box">
+          <span class="field-label">副字幕 / 中文译文（text_subtitle_secondary）</span>
+          <input type="text" id="rrSubSecondary">
+        </label>
+
+        <div class="rerecord-spatial-grid">
+          <label class="field-box">
+            <span class="field-label">演绎风格（voice_style）</span>
+            <select id="rrVoiceStyle">
+              <option value="normal">正常轻声 (normal)</option>
+              <option value="whisper">贴耳耳语 (whisper)</option>
+              <option value="soft_breath">气声吐息 (soft_breath)</option>
+              <option value="tender_talk">温柔低语 (tender_talk)</option>
+            </select>
+          </label>
+          <label class="field-box">
+            <span class="field-label">垂直仰角 <strong class="mono-stat" id="rrElevationOut">0°</strong></span>
+            <input type="range" id="rrElevation" min="-45" max="45" step="5" value="0">
+          </label>
+          <label class="field-box">
+            <span class="field-label">起始耳位 <strong class="mono-stat" id="rrPanStartOut">-45°</strong></span>
+            <input type="range" id="rrPanStart" min="-90" max="90" step="5" value="-45">
+          </label>
+          <label class="field-box">
+            <span class="field-label">结束耳位 <strong class="mono-stat" id="rrPanEndOut">25°</strong></span>
+            <input type="range" id="rrPanEnd" min="-90" max="90" step="5" value="25">
+          </label>
+          <label class="field-box">
+            <span class="field-label">起始距离 <strong class="mono-stat" id="rrDistanceOut">0.22 m</strong></span>
+            <input type="range" id="rrDistance" min="0.15" max="1.50" step="0.02" value="0.22">
+          </label>
+          <label class="field-box">
+            <span class="field-label">结束距离 <strong class="mono-stat" id="rrDistanceEndOut">0.22 m</strong></span>
+            <input type="range" id="rrDistanceEnd" min="0.15" max="1.50" step="0.02" value="0.22">
+          </label>
+          <label class="field-box">
+            <span class="field-label">句后停顿 <strong class="mono-stat" id="rrPauseOut">1.6 秒</strong></span>
+            <input type="number" id="rrPause" min="0" step="0.1" value="1.6">
+          </label>
+        </div>
+
+        <label class="inline-check">
+          <input type="checkbox" id="rrForceNewTake">
+          <span>强制重新合成此句配音（即使台词未改动也生成新一条演绎）</span>
+        </label>
+
+        <div class="drawer-actions">
+          <button type="button" class="btn btn-ghost" id="cancelRerecordBtn">取消</button>
+          <button type="submit" class="btn btn-primary" id="submitRerecordBtn">应用微调并快速重渲</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 双语 Markdown 剧本预览与下载抽屉 (#scriptDrawer)                         -->
+  <!-- ====================================================================== -->
+  <dialog class="drawer-dialog" id="scriptDrawer" aria-labelledby="scriptDrawerTitle">
+    <div class="drawer-head">
+      <div>
+        <span class="eyebrow">双语台本 · 带时间戳与耳位轨迹标注</span>
+        <h2 id="scriptDrawerTitle">双语剧本 (.md)</h2>
+      </div>
+      <button type="button" class="icon-close-btn" id="closeScriptBtn" aria-label="关闭剧本预览">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="script-toolbar">
+        <button type="button" class="btn btn-secondary btn-sm" id="copyScriptBtn">复制全部剧本</button>
+        <a class="btn btn-primary btn-sm" id="downloadScriptLink" href="#" download>下载 .md 文件</a>
+      </div>
+      <pre class="script-preview-box" id="scriptPreviewBox">正在载入双语剧本…</pre>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 删除作品确认弹窗 (#deleteJobDialog)                                      -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog" id="deleteJobDialog" aria-labelledby="deleteJobTitle">
+    <div class="confirm-head">
+      <h2 id="deleteJobTitle">确认删除这部作品？</h2>
+      <button type="button" class="icon-close-btn" id="closeDeleteDialogBtn" aria-label="关闭确认弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="confirm-body">
+      <p id="deleteJobDesc">删除后将同时移除本地生成的音视频与字幕文件，此操作不可撤销。</p>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelDeleteJobBtn">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteJobBtn">确认删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 删除素材确认弹窗 (#deleteAssetDialog)                                    -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog" id="deleteAssetDialog" aria-labelledby="deleteAssetTitle">
+    <div class="confirm-head">
+      <h2 id="deleteAssetTitle">确认删除该声源素材？</h2>
+      <button type="button" class="icon-close-btn" id="closeDeleteAssetDialogBtn" aria-label="关闭确认弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="confirm-body">
+      <p id="deleteAssetDesc">删除后将移除该本地自定义或缓存音频文件（内置 CC0 入门素材受保护不可删除）。</p>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelDeleteAssetBtn">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteAssetBtn">确认删除素材</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 保存我的配方弹窗 (#saveRecipeDialog)                                     -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog" id="saveRecipeDialog" aria-labelledby="saveRecipeTitle">
+    <div class="confirm-head">
+      <h2 id="saveRecipeTitle">保存为我的配方</h2>
+      <button type="button" class="icon-close-btn" id="closeSaveRecipeBtn" aria-label="关闭保存配方弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="confirm-body" id="saveRecipeForm">
+      <label class="field-box">
+        <span class="field-label">配方名称</span>
+        <input type="text" id="recipeNameInput" required placeholder="例如：深夜木屋采耳与壁炉哄睡">
+      </label>
+      <label class="field-box">
+        <span class="field-label">配方备注（可选）</span>
+        <input type="text" id="recipeDescInput" placeholder="记录适合的场景、声线或氛围特点">
+      </label>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelSaveRecipeBtn">取消</button>
+        <button type="submit" class="btn btn-primary" id="confirmSaveRecipeBtn">保存配方</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 导入配方 JSON 弹窗 (#importRecipeDialog)                                 -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog" id="importRecipeDialog" aria-labelledby="importRecipeTitle">
+    <div class="confirm-head">
+      <h2 id="importRecipeTitle">导入配方 JSON</h2>
+      <button type="button" class="icon-close-btn" id="closeImportRecipeBtn" aria-label="关闭导入配方弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="confirm-body" id="importRecipeForm">
+      <label class="field-box">
+        <span class="field-label">粘贴配方 JSON 内容</span>
+        <textarea id="importRecipeTextarea" rows="5" required placeholder='{"name":"我的配方","preset_id":"sleep_whisper","soundscape":{...}}'></textarea>
+      </label>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelImportRecipeBtn">取消</button>
+        <button type="submit" class="btn btn-primary" id="confirmImportRecipeBtn">载入并应用</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 重绘角色封面弹窗 (#regenerateCoverDialog)                                -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog cover-dialog" id="regenerateCoverDialog" aria-labelledby="regenCoverTitle">
+    <div class="confirm-head">
+      <h2 id="regenCoverTitle">重绘角色封面</h2>
+      <button type="button" class="icon-close-btn" id="closeRegenCoverBtn" aria-label="关闭重绘封面弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="confirm-body" id="regenCoverForm">
+      <p class="cover-fast-note">保留原音轨与字幕，免重录极速重封装（直拷原音轨，零配音损耗）</p>
+      <label class="field-box">
+        <span class="field-label">封面生成方式</span>
+        <select id="regenCoverMode">
+          <option value="cep">陪伴角色画图线路重绘 (CEP)</option>
+          <option value="procedural">程序化夜景氛围主题重绘</option>
+        </select>
+      </label>
+      <label class="field-box" id="regenCoverRouteField">
+        <span class="field-label">生图线路选择</span>
+        <select id="regenCoverRoute" aria-label="选择封面生图线路">
+          <option value="auto">自动跟随陪伴默认顺序 (auto)</option>
+        </select>
+      </label>
+      <label class="field-box" id="regenCoverPromptField">
+        <span class="field-label">补充画面提示词（可选）</span>
+        <input type="text" id="regenCoverPrompt" maxlength="240" placeholder="例如：温暖床头灯、冬夜细雪窗景、柔和安静神情…">
+      </label>
+      <label class="field-box" id="regenCoverThemeField" hidden>
+        <span class="field-label">程序化视觉氛围主题</span>
+        <select id="regenCoverTheme">
+          <option value="starlight_bokeh">星光焦外 (starlight_bokeh)</option>
+          <option value="rain_window">微雨窗畔 (rain_window)</option>
+          <option value="fireplace_glow">壁炉暖光 (fireplace_glow)</option>
+          <option value="aurora_mist">极光薄雾 (aurora_mist)</option>
+          <option value="minimal_clean">极简暗夜 (minimal_clean)</option>
+        </select>
+      </label>
+      <label class="inline-check">
+        <input type="checkbox" id="regenCoverAutoDeliver">
+        <span>重封装完成后自动推送新成品到当前聊天</span>
+      </label>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelRegenCoverBtn">取消</button>
+        <button type="submit" class="btn btn-primary" id="confirmRegenCoverBtn">重绘并极速重封装</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- 上传自定义封面弹窗 (#uploadCoverDialog)                                  -->
+  <!-- ====================================================================== -->
+  <dialog class="confirm-dialog cover-dialog" id="uploadCoverDialog" aria-labelledby="uploadCoverTitle">
+    <div class="confirm-head">
+      <h2 id="uploadCoverTitle">上传自定义封面</h2>
+      <button type="button" class="icon-close-btn" id="closeUploadCoverBtn" aria-label="关闭上传封面弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="confirm-body" id="uploadCoverForm">
+      <p class="cover-fast-note">保留原音轨与字幕，免重录极速重封装（支持 PNG / JPEG / WebP，单图上限 20 MB）</p>
+      <label class="field-box">
+        <span class="field-label">选择本地封面图片</span>
+        <input type="file" id="uploadCoverFileInput" class="cover-file-input" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" required>
+      </label>
+      <div class="cover-upload-preview" id="uploadCoverPreviewWrap" hidden>
+        <img id="uploadCoverPreviewImg" alt="自定义封面预览">
+      </div>
+      <label class="inline-check">
+        <input type="checkbox" id="uploadCoverAutoDeliver">
+        <span>重封装完成后自动推送新成品到当前聊天</span>
+      </label>
+      <div class="drawer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelUploadCoverBtn">取消</button>
+        <button type="submit" class="btn btn-primary" id="confirmUploadCoverBtn">上传并极速重封装</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 全局轻提示 Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script defer src="./catalog-ssot.js"></script>
+  <script defer src="./search-engine.js"></script>
+  <script defer src="./webaudio-hrtf.js"></script>
+  <script defer src="./app.js"></script>
+</body>
+</html>

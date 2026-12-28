@@ -1,0 +1,410 @@
+/* 陪伴ASMR · 语义设计令牌层（100% 统一 CSS 变量源，与「陪伴小屋」视觉基因一脉相承）
+ *
+ * 六套全量主题均通过 WCAG AA（所有正文/次文/弱化字/胶囊/实心按钮 >= 5.6:1）：
+ *   浅色系：daylight（日光画廊）、warm_paper（暖纸手账）、sage_mist（苔雾庭院）
+ *   暗色系：moonlight（月夜柔蓝）、walnut_night（胡桃暖夜）、starlight_ink（星墨静夜）
+ * 同时兼容「陪伴小屋」原生主题名别名（courtyard / dawn / dusk / night / walnut / light / dark / contrast）。
+ */
+
+:root {
+  /* === 排版与尺寸标尺（4px 偶网格，与陪伴小屋保持完全一致的呼吸节奏） === */
+  --font-sans: "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+
+  --fs-micro: 12px;
+  --fs-tiny: 13px;
+  --fs-body: 14px;
+  --fs-lead: 15px;
+  --fs-title: 17px;
+  --fs-head: 21px;
+  --fs-display: 26px;
+  --fs-hero: 32px;
+
+  --r-2xs: 4px;
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 22px;
+  --r-pill: 999px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 22px;
+  --sp-6: 28px;
+  --sp-7: 38px;
+
+  --rail-w: 236px;
+  --rail-w-compact: 76px;
+  --header-h: 64px;
+  --mobile-nav-h: 66px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 150ms;
+  --dur-std: 240ms;
+  --dur-slow: 380ms;
+
+  --z-sticky: 15;
+  --z-header: 25;
+  --z-nav: 30;
+  --z-drawer: 45;
+  --z-modal: 55;
+  --z-toast: 80;
+}
+
+/* ============================================================================
+ * 1. daylight — 日光画廊（浅色 · 清朗象牙白与陶土暖琥珀）
+ * ============================================================================ */
+:root[data-theme="daylight"],
+[data-theme="daylight"],
+:root[data-theme="dusk"],
+[data-theme="dusk"],
+:root[data-theme="light"],
+:root[data-theme="contrast"] {
+  color-scheme: light;
+  --t-canvas: #f7f4ef;
+  --t-surface: #fffdf9;
+  --t-surface-soft: #f2ede5;
+  --t-surface-raised: #ffffff;
+  --t-surface-sunken: #e8e1d6;
+  --t-veil: rgba(255, 253, 249, 0.84);
+  --t-scrim: rgba(31, 26, 22, 0.44);
+
+  --t-text: #332c26;
+  --t-text-strong: #1f1a16;
+  --t-text-soft: #554a41;
+  --t-text-faint: #5b5046;
+  --t-text-invert: #fffdf9;
+
+  --t-accent: #9c4c30;
+  --t-accent-hover: #803d25;
+  --t-accent-quiet: #f7e6dc;
+  --t-accent-ink: #7e3a21;
+  --t-accent-solid: #9c4c30;
+  --t-accent-solid-hover: #803d25;
+  --t-on-solid: #ffffff;
+
+  --t-line: rgba(110, 86, 68, 0.16);
+  --t-line-firm: rgba(110, 86, 68, 0.30);
+  --t-focus: #9c4c30;
+
+  --t-ok: #3f6f47;
+  --t-ok-quiet: #e4f0e4;
+  --t-ok-ink: #2f5a36;
+  --t-warn: #8f6015;
+  --t-warn-quiet: #f8ecd2;
+  --t-warn-ink: #6e4709;
+  --t-risk: #9e3f38;
+  --t-risk-quiet: #f8e4e2;
+  --t-risk-ink: #7d2d27;
+
+  --t-shadow: 0 8px 26px rgba(84, 62, 46, 0.07);
+  --t-shadow-lift: 0 16px 40px rgba(84, 62, 46, 0.13);
+  --t-glow: rgba(156, 76, 48, 0.24);
+  --t-canvas-pattern: radial-gradient(circle at 12% 8%, rgba(156, 76, 48, 0.06), transparent 44%),
+    radial-gradient(circle at 88% 12%, rgba(143, 96, 21, 0.05), transparent 40%);
+  --t-stage-bg: #26201c;
+  --t-stage-grid: rgba(255, 245, 232, 0.16);
+  --t-stage-text: #f7efe6;
+  --t-stage-accent: #f0a476;
+  --t-stage-accent-soft: rgba(240, 164, 118, 0.24);
+}
+
+/* ============================================================================
+ * 2. warm_paper — 暖纸手账（浅色 · 温润米纸与胡桃木色，对应小屋 dawn）
+ * ============================================================================ */
+:root[data-theme="warm_paper"],
+[data-theme="warm_paper"],
+:root[data-theme="dawn"],
+[data-theme="dawn"] {
+  color-scheme: light;
+  --t-canvas: #f4f1ea;
+  --t-surface: #fffdf8;
+  --t-surface-soft: #f8f4ec;
+  --t-surface-raised: #ffffff;
+  --t-surface-sunken: #ebe5d8;
+  --t-veil: rgba(255, 253, 248, 0.85);
+  --t-scrim: rgba(35, 31, 26, 0.44);
+
+  --t-text: #38332c;
+  --t-text-strong: #231f1a;
+  --t-text-soft: #564f45;
+  --t-text-faint: #5b5449;
+  --t-text-invert: #fffdf8;
+
+  --t-accent: #805932;
+  --t-accent-hover: #674626;
+  --t-accent-quiet: #f2e7d8;
+  --t-accent-ink: #6c4825;
+  --t-accent-solid: #805932;
+  --t-accent-solid-hover: #674626;
+  --t-on-solid: #fffdf8;
+
+  --t-line: rgba(116, 98, 76, 0.17);
+  --t-line-firm: rgba(116, 98, 76, 0.30);
+  --t-focus: #805932;
+
+  --t-ok: #43683e;
+  --t-ok-quiet: #e7efe3;
+  --t-ok-ink: #34532f;
+  --t-warn: #8d6319;
+  --t-warn-quiet: #f8eed6;
+  --t-warn-ink: #6b480b;
+  --t-risk: #9b4a40;
+  --t-risk-quiet: #f7e7e4;
+  --t-risk-ink: #7d372e;
+
+  --t-shadow: 0 8px 26px rgba(96, 80, 60, 0.07);
+  --t-shadow-lift: 0 16px 40px rgba(96, 80, 60, 0.13);
+  --t-glow: rgba(128, 89, 50, 0.24);
+  --t-canvas-pattern: repeating-linear-gradient(0deg, transparent 0 35px, rgba(128, 89, 50, 0.04) 35px 36px);
+  --t-stage-bg: #26211b;
+  --t-stage-grid: rgba(255, 247, 234, 0.16);
+  --t-stage-text: #f7f0e4;
+  --t-stage-accent: #e5b77d;
+  --t-stage-accent-soft: rgba(229, 183, 125, 0.24);
+}
+
+/* ============================================================================
+ * 3. sage_mist — 苔雾庭院（浅色 · 清透草绿与晨光，对应小屋默认 courtyard）
+ * ============================================================================ */
+:root,
+:root[data-theme="sage_mist"],
+[data-theme="sage_mist"],
+:root[data-theme="courtyard"],
+[data-theme="courtyard"] {
+  color-scheme: light;
+  --t-canvas: #eef3ec;
+  --t-surface: #fdfefb;
+  --t-surface-soft: #f4f8f2;
+  --t-surface-raised: #ffffff;
+  --t-surface-sunken: #e2ebe0;
+  --t-veil: rgba(253, 254, 251, 0.85);
+  --t-scrim: rgba(28, 36, 30, 0.44);
+
+  --t-text: #2f3730;
+  --t-text-strong: #1c241e;
+  --t-text-soft: #4b564c;
+  --t-text-faint: #515d52;
+  --t-text-invert: #fdfefb;
+
+  --t-accent: #3c6b43;
+  --t-accent-hover: #2f5535;
+  --t-accent-quiet: #e3eee1;
+  --t-accent-ink: #2d5533;
+  --t-accent-solid: #3c6b43;
+  --t-accent-solid-hover: #2f5535;
+  --t-on-solid: #fdfefb;
+
+  --t-line: rgba(68, 88, 70, 0.16);
+  --t-line-firm: rgba(68, 88, 70, 0.28);
+  --t-focus: #3c6b43;
+
+  --t-ok: #3c6b43;
+  --t-ok-quiet: #e2efe0;
+  --t-ok-ink: #2d5433;
+  --t-warn: #8a6216;
+  --t-warn-quiet: #f7efd9;
+  --t-warn-ink: #6b490a;
+  --t-risk: #9b443d;
+  --t-risk-quiet: #f7e7e5;
+  --t-risk-ink: #7d322c;
+
+  --t-shadow: 0 8px 26px rgba(52, 74, 56, 0.06);
+  --t-shadow-lift: 0 16px 40px rgba(52, 74, 56, 0.12);
+  --t-glow: rgba(60, 107, 67, 0.24);
+  --t-canvas-pattern: radial-gradient(circle at 14% 10%, rgba(60, 107, 67, 0.06), transparent 44%);
+  --t-stage-bg: #1c2620;
+  --t-stage-grid: rgba(232, 246, 235, 0.16);
+  --t-stage-text: #eaf4ec;
+  --t-stage-accent: #8ad39b;
+  --t-stage-accent-soft: rgba(138, 211, 155, 0.24);
+}
+
+/* ============================================================================
+ * 4. moonlight — 月夜柔蓝（暗色 · 低照度靛蓝与月白，对应小屋 night）
+ * ============================================================================ */
+:root[data-theme="moonlight"],
+[data-theme="moonlight"],
+:root[data-theme="night"],
+[data-theme="night"] {
+  color-scheme: dark;
+  --t-canvas: #141722;
+  --t-surface: #1e2230;
+  --t-surface-soft: #191d29;
+  --t-surface-raised: #252a3a;
+  --t-surface-sunken: #11141d;
+  --t-veil: rgba(24, 28, 40, 0.88);
+  --t-scrim: rgba(8, 10, 16, 0.68);
+
+  --t-text: #e6e8f0;
+  --t-text-strong: #f6f7fb;
+  --t-text-soft: #b4b9cb;
+  --t-text-faint: #a4aac0;
+  --t-text-invert: #141722;
+
+  --t-accent: #9bb1e6;
+  --t-accent-hover: #b2c4f0;
+  --t-accent-quiet: #252d44;
+  --t-accent-ink: #c3d3f7;
+  --t-accent-solid: #465d94;
+  --t-accent-solid-hover: #3a4f82;
+  --t-on-solid: #ffffff;
+
+  --t-line: rgba(226, 232, 248, 0.11);
+  --t-line-firm: rgba(226, 232, 248, 0.22);
+  --t-focus: #9bb1e6;
+
+  --t-ok: #78c9a3;
+  --t-ok-quiet: #1b322a;
+  --t-ok-ink: #95ddbb;
+  --t-warn: #e0b66f;
+  --t-warn-quiet: #342a18;
+  --t-warn-ink: #f0cc8b;
+  --t-risk: #e096a0;
+  --t-risk-quiet: #352026;
+  --t-risk-ink: #efb0b8;
+
+  --t-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  --t-shadow-lift: 0 18px 44px rgba(0, 0, 0, 0.50);
+  --t-glow: rgba(155, 177, 230, 0.28);
+  --t-canvas-pattern: radial-gradient(circle at 18% 12%, rgba(155, 177, 230, 0.08), transparent 46%),
+    radial-gradient(circle at 86% 18%, rgba(120, 201, 163, 0.05), transparent 42%);
+  --t-stage-bg: #111522;
+  --t-stage-grid: rgba(186, 204, 248, 0.16);
+  --t-stage-text: #edf1fc;
+  --t-stage-accent: #9bb1e6;
+  --t-stage-accent-soft: rgba(155, 177, 230, 0.24);
+}
+
+/* ============================================================================
+ * 5. walnut_night — 胡桃暖夜（暗色 · 温润胡桃木与壁炉黄铜，对应小屋 walnut）
+ * ============================================================================ */
+:root[data-theme="walnut_night"],
+[data-theme="walnut_night"],
+:root[data-theme="walnut"],
+[data-theme="walnut"] {
+  color-scheme: dark;
+  --t-canvas: #1b1814;
+  --t-surface: #27221c;
+  --t-surface-soft: #211d18;
+  --t-surface-raised: #302a22;
+  --t-surface-sunken: #161310;
+  --t-veil: rgba(33, 29, 24, 0.88);
+  --t-scrim: rgba(12, 10, 8, 0.70);
+
+  --t-text: #ebe4d8;
+  --t-text-strong: #f7f2e8;
+  --t-text-soft: #bfb5a4;
+  --t-text-faint: #b0a593;
+  --t-text-invert: #1b1814;
+
+  --t-accent: #cfa777;
+  --t-accent-hover: #dfbc90;
+  --t-accent-quiet: #362d22;
+  --t-accent-ink: #e5c59c;
+  --t-accent-solid: #7e5d38;
+  --t-accent-solid-hover: #6c4e2e;
+  --t-on-solid: #ffffff;
+
+  --t-line: rgba(235, 228, 216, 0.12);
+  --t-line-firm: rgba(235, 228, 216, 0.24);
+  --t-focus: #cfa777;
+
+  --t-ok: #93b882;
+  --t-ok-quiet: #242d1e;
+  --t-ok-ink: #afd09e;
+  --t-warn: #dfba6f;
+  --t-warn-quiet: #322916;
+  --t-warn-ink: #efd08f;
+  --t-risk: #dd988e;
+  --t-risk-quiet: #34221f;
+  --t-risk-ink: #ecb3aa;
+
+  --t-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --t-shadow-lift: 0 18px 44px rgba(0, 0, 0, 0.52);
+  --t-glow: rgba(207, 167, 119, 0.28);
+  --t-canvas-pattern: radial-gradient(circle at 20% 10%, rgba(207, 167, 119, 0.08), transparent 44%);
+  --t-stage-bg: #16120e;
+  --t-stage-grid: rgba(235, 215, 186, 0.16);
+  --t-stage-text: #f5ecdf;
+  --t-stage-accent: #dfa86b;
+  --t-stage-accent-soft: rgba(223, 168, 107, 0.24);
+}
+
+/* ============================================================================
+ * 6. starlight_ink — 星墨静夜（暗色 · 深邃墨蓝与柔焦星光薰衣草，深夜 ASMR 旗舰主题）
+ * ============================================================================ */
+:root[data-theme="starlight_ink"],
+[data-theme="starlight_ink"],
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --t-canvas: #0e111b;
+  --t-surface: #171c2b;
+  --t-surface-soft: #131724;
+  --t-surface-raised: #1f263a;
+  --t-surface-sunken: #0a0d16;
+  --t-veil: rgba(19, 23, 36, 0.88);
+  --t-scrim: rgba(4, 6, 12, 0.74);
+
+  --t-text: #e8ecf8;
+  --t-text-strong: #f7f9ff;
+  --t-text-soft: #b2bbd4;
+  --t-text-faint: #a0abc9;
+  --t-text-invert: #0e111b;
+
+  --t-accent: #a7a3f5;
+  --t-accent-hover: #bebaf9;
+  --t-accent-quiet: #242544;
+  --t-accent-ink: #cfccfc;
+  --t-accent-solid: #5550a8;
+  --t-accent-solid-hover: #474296;
+  --t-on-solid: #ffffff;
+
+  --t-line: rgba(220, 228, 255, 0.11);
+  --t-line-firm: rgba(220, 228, 255, 0.22);
+  --t-focus: #a7a3f5;
+
+  --t-ok: #70cfad;
+  --t-ok-quiet: #15312a;
+  --t-ok-ink: #90e3c4;
+  --t-warn: #e6be72;
+  --t-warn-quiet: #322917;
+  --t-warn-ink: #f4d392;
+  --t-risk: #ea96a8;
+  --t-risk-quiet: #361e26;
+  --t-risk-ink: #f6b3c2;
+
+  --t-shadow: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --t-shadow-lift: 0 20px 48px rgba(0, 0, 0, 0.60);
+  --t-glow: rgba(167, 163, 245, 0.30);
+  --t-canvas-pattern: radial-gradient(circle at 16% 8%, rgba(167, 163, 245, 0.11), transparent 46%),
+    radial-gradient(circle at 84% 20%, rgba(112, 207, 173, 0.06), transparent 44%);
+  --t-stage-bg: #0b0e18;
+  --t-stage-grid: rgba(190, 198, 248, 0.18);
+  --t-stage-text: #eef1ff;
+  --t-stage-accent: #b3aff8;
+  --t-stage-accent-soft: rgba(179, 175, 248, 0.26);
+}
+
+/* 原子换肤守卫：切肤单帧冻结过渡，防止卡片与按钮滞后撕裂 */
+:root.is-theme-switching *,
+:root.is-theme-switching *::before,
+:root.is-theme-switching *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
