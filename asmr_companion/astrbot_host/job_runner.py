@@ -1387,10 +1387,6 @@ class AsmrJobRunner:
                 else {"job_id": job_id, "stage": "completed", "progress_percent": 100.0},
             )
 
-            # Record CEP v2.5 afterglow before optional chat delivery/wakeup
-            if self.cep_bridge is not None and self.cep_bridge.is_connected:
-                await self.cep_bridge.record_afterglow(finished_job, user_id=owner_id)
-
             delivery_receipt: dict[str, Any] | None = None
             if auto_deliver and session_umo:
                 preferred_kind = (
@@ -1410,6 +1406,14 @@ class AsmrJobRunner:
                     logger.warning(
                         f"[陪伴ASMR] 自动推送任务 {job_id} 失败: {type(exc).__name__}"
                     )
+
+            # Record CEP v2.5 afterglow cleanly (no synthetic LLM turn / KV-cache bust)
+            if self.cep_bridge is not None and self.cep_bridge.is_connected:
+                await self.cep_bridge.record_afterglow(
+                    finished_job,
+                    user_id=owner_id,
+                    delivery_receipt=delivery_receipt,
+                )
 
             if session_umo:
                 await self._fire_completion_wakeup(finished_job, delivery_receipt)
@@ -1780,49 +1784,67 @@ class AsmrJobRunner:
         job: AsmrJob,
         delivery_receipt: dict[str, Any] | None,
     ) -> bool:
-        """Fire AstrBot native AgentWakeupEvent safely across AstrBot >=4.24.1."""
-        if self.context is None or not job.session_umo:
+        """Notify completion directly WITHOUT dispatching a synthetic AgentWakeupEvent.
+
+        Dispatching ``wake_main_agent`` / ``AgentWakeupEvent`` (``System/<uid>``) onto an
+        active private chat session bypasses companion system-prompt framing, causing a
+        mismatched system prefix that busts the conversation's KV cache (0% hit) and
+        pollutes chat history with synthetic system turns.
+
+        Instead:
+        - When media was already delivered (``delivered=True``), rely on the delivered
+          artifact + CEP v2.5 afterglow without injecting extra system banners or LLM turns.
+        - When ``deliver_job`` already sent a gallery fallback text notice
+          (``fallback_gallery_only=True``), avoid duplicating it.
+        - When neither media nor fallback text was sent (e.g. ``auto_deliver=False`` with
+          a chat ``session_umo``), send a direct plain-text notice via ``_send_chain``.
+        """
+        if not job.session_umo:
             return False
-        try:
-            from astrbot.core.agent_wakeup import wake_main_agent
-            from astrbot.core.platform.message_session import MessageSession
-        except Exception:
+        if self._message_sender is None and self.context is None:
             return False
 
-        try:
-            session = MessageSession.from_str(job.session_umo)
+        delivered = bool(delivery_receipt and delivery_receipt.get("delivered"))
+        fallback_sent = bool(delivery_receipt and delivery_receipt.get("fallback_gallery_only"))
+        if delivered or fallback_sent:
+            logger.debug(
+                f"[陪伴ASMR] 跳过合成 AgentWakeupEvent（保护会话 KV 缓存前缀；job={job.job_id}, delivered={delivered}）"
+            )
+            return False
+
+        if self._message_sender is None and self.context is not None:
             get_plat = getattr(self.context, "get_platform_inst", None)
-            if not callable(get_plat) or get_plat(session.platform_id) is None:
-                return False
-            dur_sec = float(job.metrics.get("duration_sec") or 0.0)
-            delivered = bool(delivery_receipt and delivery_receipt.get("delivered"))
-            cover_source = str(job.metrics.get("cover_source") or "")
-            cover_fb_reason = str(job.metrics.get("cover_fallback_reason") or "")
-            cover_note = ""
-            if cover_source == "procedural_fallback":
-                cover_note = (
-                    "（封面备注：本次角色封面暂时回退为星光主题封面"
-                    + (f" [{cover_fb_reason}]" if cover_fb_reason else "")
-                    + "，若对方想换角色封面或自定义图片，可直接调用 asmr_regenerate_cover 免重录极速重封装。）"
-                )
-            prompt = (
-                f"[陪伴ASMR 后台渲染完成通知] 作品《{job.title}》（job_id={job.job_id}，"
-                f"时长约 {dur_sec:.1f} 秒）已制作完成"
-                + ("并已发送给对方。" if delivered else "，可在画廊播放或下载。")
-                + cover_note
-                + "请用符合自身人设的温柔简短口吻，以自然单条纯文本回复提醒对方戴上耳机收听，"
-                "不要提及工具或技术细节，也不要输出任何分段标记或内部控制标签。"
+            if callable(get_plat):
+                platform_id = str(job.session_umo).split(":", 1)[0].strip()
+                try:
+                    if platform_id and get_plat(platform_id) is None:
+                        return False
+                except Exception:
+                    return False
+
+        dur_sec = float(job.metrics.get("duration_sec") or 0.0)
+        dur_label = (
+            f"约 {dur_sec / 60.0:.1f} 分钟"
+            if dur_sec >= 90.0
+            else (f"约 {dur_sec:.0f} 秒" if dur_sec > 0.0 else "")
+        )
+        dur_part = f"（{dur_label}）" if dur_label else ""
+        cover_source = str(job.metrics.get("cover_source") or "")
+        cover_note = (
+            "（封面已回退星光主题，可在画廊一键重绘角色封面）"
+            if cover_source == "procedural_fallback"
+            else ""
+        )
+        notice = (
+            f"陪伴ASMR《{job.title}》{dur_part}已制作完成，"
+            f"可在「陪伴ASMR」WebUI 画廊在线播放或下载。{cover_note}"
+        )
+        try:
+            return await self._send_chain(
+                job.session_umo, _build_astrbot_plain_chain(notice)
             )
-            await wake_main_agent(
-                self.context,
-                umo=job.session_umo,
-                user_prompt=prompt,
-                source="plugin",
-                source_id=PLUGIN_ID,
-            )
-            return True
         except Exception as exc:
-            logger.debug(f"[陪伴ASMR] 原生唤醒跳过（兼容旧版或离线会话）: {type(exc).__name__}")
+            logger.debug(f"[陪伴ASMR] 完成直发通知跳过: {type(exc).__name__}")
             return False
 
     # -------------------------------------------------------------- Shutdown

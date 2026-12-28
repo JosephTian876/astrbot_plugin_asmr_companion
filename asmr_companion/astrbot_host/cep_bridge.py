@@ -1667,6 +1667,7 @@ class AsmrCepBridge:
         user_id: str = "",
         role_id: str = "",
         window_id: str = "",
+        delivery_receipt: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Write gentle post-session afterglow into CEP v2.5 host on job completion."""
         if not self.is_connected or self._api is None:
@@ -1688,7 +1689,24 @@ class AsmrCepBridge:
             or "温柔余韵，自然延续刚才耳畔哄睡后的松弛感"
         ).strip()
         duration_sec = float(job.metrics.get("duration_sec") or 0.0)
-        summary = f"刚刚一起完成了陪伴ASMR《{job.title}》（约 {max(1, int(round(duration_sec / 60.0)))} 分钟）"
+        delivered = bool(delivery_receipt and delivery_receipt.get("delivered"))
+        cover_source = str(job.metrics.get("cover_source") or "").strip()
+        cover_fb_reason = str(job.metrics.get("cover_fallback_reason") or "").strip()
+        delivery_suffix = "，成品已直接发到聊天里" if delivered else ""
+        summary = (
+            f"刚刚一起完成了陪伴ASMR《{job.title}》"
+            f"（约 {max(1, int(round(duration_sec / 60.0)))} 分钟{delivery_suffix}）"
+        )
+        meta: dict[str, Any] = {
+            "job_id": job.job_id,
+            "preset_id": job.preset_id,
+            "duration_sec": round(duration_sec, 2),
+            "delivered": delivered,
+        }
+        if cover_source:
+            meta["cover_source"] = cover_source
+        if cover_fb_reason:
+            meta["cover_fallback_reason"] = cover_fb_reason
         try:
             res = await _invoke_maybe_async(
                 rec_fn,
@@ -1704,11 +1722,7 @@ class AsmrCepBridge:
                 summary=summary,
                 mood_cue=tone_hint,
                 ttl_seconds=7200.0,
-                metadata={
-                    "job_id": job.job_id,
-                    "preset_id": job.preset_id,
-                    "duration_sec": round(duration_sec, 2),
-                },
+                metadata=meta,
             )
             return dict(res) if isinstance(res, Mapping) else {"ok": bool(res)}
         except Exception as exc:

@@ -461,14 +461,46 @@ class AsmrCompanionPlugin(Star):
 
         providers_to_try: list[Any] = []
         if configured_pid:
-            get_by_id = getattr(ctx, "get_provider_by_id", None)
-            if callable(get_by_id):
+            matched_prov: Any = None
+            has_catalog = False
+            get_all_llms = getattr(ctx, "get_all_providers", None)
+            if callable(get_all_llms):
+                has_catalog = True
                 try:
-                    p = get_by_id(configured_pid)
-                    if p is not None:
-                        providers_to_try.append(p)
+                    for cand in get_all_llms() or ():
+                        cand_id = ""
+                        meta_fn = getattr(cand, "meta", None)
+                        if callable(meta_fn):
+                            try:
+                                cand_id = str(getattr(meta_fn(), "id", "") or "").strip()
+                            except Exception:
+                                cand_id = ""
+                        if not cand_id:
+                            cfg_map = getattr(cand, "provider_config", None)
+                            if isinstance(cfg_map, Mapping):
+                                cand_id = str(cfg_map.get("id") or "").strip()
+                        if not cand_id:
+                            cand_id = str(getattr(cand, "id", "") or "").strip()
+                        if cand_id == configured_pid:
+                            matched_prov = cand
+                            break
                 except Exception:
                     pass
+            if matched_prov is None:
+                pm = getattr(ctx, "provider_manager", None)
+                inst_map = getattr(pm, "inst_map", None) if pm is not None else None
+                if isinstance(inst_map, Mapping):
+                    has_catalog = True
+                    matched_prov = inst_map.get(configured_pid)
+            if matched_prov is None and not has_catalog:
+                get_by_id = getattr(ctx, "get_provider_by_id", None)
+                if callable(get_by_id):
+                    try:
+                        matched_prov = get_by_id(configured_pid)
+                    except Exception:
+                        matched_prov = None
+            if matched_prov is not None:
+                providers_to_try.append(matched_prov)
 
         get_using_async = getattr(ctx, "get_using_provider_async", None)
         if callable(get_using_async):

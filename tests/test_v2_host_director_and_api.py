@@ -1598,33 +1598,39 @@ def test_live_fix3_and_fix5_delivery_targets_auto_default_and_defaults_sync(
         with pytest.raises(ValueError, match="检测到 2 个可用推送目标"):
             await runner.deliver_job("asmr_demo_no_umo", target_umo="", media_kind="mp4")
 
-        # Fix #5 wakeup prompt defense-in-depth note verification
-        prompts: list[str] = []
+        # Completion notification must never invoke synthetic wake_main_agent (preserves KV cache)
+        wakeup_calls: list[str] = []
         fake_wakeup_mod = types.ModuleType("astrbot.core.agent_wakeup")
 
         async def _fake_wake(ctx: Any, **kwargs: Any) -> None:
-            prompts.append(str(kwargs.get("user_prompt") or ""))
+            wakeup_calls.append(str(kwargs.get("user_prompt") or ""))
 
         fake_wakeup_mod.wake_main_agent = _fake_wake  # type: ignore[attr-defined]
-        fake_sess_mod = types.ModuleType("astrbot.core.platform.message_session")
-
-        class _FakeSession:
-            def __init__(self, pid: str) -> None:
-                self.platform_id = pid
-
-            @classmethod
-            def from_str(cls, umo: str) -> "_FakeSession":
-                return cls(umo.split(":", 1)[0])
-
-        fake_sess_mod.MessageSession = _FakeSession  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "astrbot.core.agent_wakeup", fake_wakeup_mod)
-        monkeypatch.setitem(sys.modules, "astrbot.core.platform.message_session", fake_sess_mod)
 
-        wakeup_ctx = type("Ctx", (), {"get_platform_inst": lambda self, _p: object()})()
+        direct_sent: list[tuple[str, Any]] = []
+
+        async def _direct_send(umo: str, chain: Any) -> bool:
+            direct_sent.append((umo, chain))
+            return True
+
+        wakeup_ctx = type(
+            "Ctx",
+            (),
+            {
+                "get_platform_inst": lambda self, _p: object(),
+                "send_message": lambda self, u, c: _direct_send(u, c),
+            },
+        )()
         runner_wk = AsmrJobRunner(workspace, store, tts, cfg_mgr, context=wakeup_ctx)
         hist_job = await store.get_job("asmr_qq_history")
         assert hist_job is not None
-        assert await runner_wk._fire_completion_wakeup(hist_job, {"delivered": True}) is True
-        assert prompts and "不要输出任何分段标记或内部控制标签" in prompts[0]
+        assert await runner_wk._fire_completion_wakeup(hist_job, {"delivered": True}) is False
+        assert wakeup_calls == []
+        assert direct_sent == []
+        assert await runner_wk._fire_completion_wakeup(hist_job, None) is True
+        assert wakeup_calls == []
+        assert len(direct_sent) == 1
+        assert "画廊" in str(direct_sent[0][1])
 
     asyncio.run(_run())

@@ -193,8 +193,57 @@ class MultiTtsAdapter:
             return str(vid.get("ffmpeg_path") or "").strip()
         return ""
 
+    def _get_live_tts_catalog(self) -> tuple[list[Any], dict[str, Any], bool]:
+        """Collect loaded TTS providers without triggering AstrBot get_provider_by_id warnings.
+
+        Returns ``(ordered_providers, providers_by_id, has_authoritative_catalog)``.
+        AstrBot's ``context.get_provider_by_id(pid)`` logs an unconditional Core
+        ``[WARN] Provider <id> was not found`` whenever an ID is queried before
+        ``provider.manager`` finishes loading TTS providers (or after a rename).
+        Preferring ``get_all_tts_providers()`` and ``provider_manager.inst_map``
+        avoids false startup warnings while preserving full compatibility with
+        minimal contexts that only implement ``get_provider_by_id``.
+        """
+        if self.context is None:
+            return [], {}, False
+
+        providers: list[Any] = []
+        by_id: dict[str, Any] = {}
+        seen_objs: set[int] = set()
+        has_catalog = False
+
+        def _register(prov: Any, explicit_id: str = "") -> None:
+            if not _is_tts_provider_like(prov):
+                return
+            pid = _extract_provider_id(prov, explicit_id)
+            if pid and pid not in by_id:
+                by_id[pid] = prov
+            if explicit_id and explicit_id not in by_id:
+                by_id[explicit_id] = prov
+            if id(prov) not in seen_objs:
+                seen_objs.add(id(prov))
+                providers.append(prov)
+
+        get_all = getattr(self.context, "get_all_tts_providers", None)
+        if callable(get_all):
+            has_catalog = True
+            try:
+                for prov in get_all() or ():
+                    _register(prov)
+            except Exception:
+                pass
+
+        provider_manager = getattr(self.context, "provider_manager", None)
+        inst_map = getattr(provider_manager, "inst_map", None) if provider_manager is not None else None
+        if isinstance(inst_map, Mapping):
+            has_catalog = True
+            for map_pid, prov in list(inst_map.items()):
+                _register(prov, str(map_pid or "").strip())
+
+        return providers, by_id, has_catalog
+
     def list_providers(self) -> list[dict[str, Any]]:
-        """Enumerate configured AstrBot TTS providers safely (zero secrets)."""
+        """Enumerate configured AstrBot TTS providers safely (zero secrets, zero boot warnings)."""
         tts_cfg = self._get_tts_config()
         primary_id = str(tts_cfg.get("primary_tts_provider_id") or "").strip()
         fallback_ids = [
@@ -225,23 +274,27 @@ class MultiTtsAdapter:
             )
             results.append(desc.to_dict())
 
-        get_by_id = getattr(self.context, "get_provider_by_id", None)
-        if callable(get_by_id):
+        live_providers, live_by_id, has_catalog = self._get_live_tts_catalog()
+
+        if has_catalog:
             for configured_pid in [primary_id, *fallback_ids]:
                 if not configured_pid:
                     continue
-                try:
-                    _add(get_by_id(configured_pid), configured_pid)
-                except Exception:
-                    continue
-
-        get_all = getattr(self.context, "get_all_tts_providers", None)
-        if callable(get_all):
-            try:
-                for prov in get_all() or ():
-                    _add(prov)
-            except Exception:
-                pass
+                prov = live_by_id.get(configured_pid)
+                if prov is not None:
+                    _add(prov, configured_pid)
+            for prov in live_providers:
+                _add(prov)
+        else:
+            get_by_id = getattr(self.context, "get_provider_by_id", None)
+            if callable(get_by_id):
+                for configured_pid in [primary_id, *fallback_ids]:
+                    if not configured_pid:
+                        continue
+                    try:
+                        _add(get_by_id(configured_pid), configured_pid)
+                    except Exception:
+                        continue
 
         return results
 
@@ -325,29 +378,32 @@ class MultiTtsAdapter:
             seen_objs.add(id(prov))
             chain.append((resolved_id, prov))
 
-        get_by_id = getattr(self.context, "get_provider_by_id", None)
-        if callable(get_by_id):
+        live_providers, live_by_id, has_catalog = self._get_live_tts_catalog()
+        if has_catalog:
             for pid in ordered_ids:
-                try:
-                    prov = get_by_id(pid)
-                    if prov is not None:
-                        _append(pid, prov)
-                except Exception as exc:
-                    logger.warning(
-                        f"[陪伴ASMR] 查询 TTS 提供商 {pid!r} 异常: {type(exc).__name__}"
-                    )
+                prov = live_by_id.get(pid)
+                if prov is not None:
+                    _append(pid, prov)
+        else:
+            get_by_id = getattr(self.context, "get_provider_by_id", None)
+            if callable(get_by_id):
+                for pid in ordered_ids:
+                    try:
+                        prov = get_by_id(pid)
+                        if prov is not None:
+                            _append(pid, prov)
+                    except Exception as exc:
+                        logger.warning(
+                            f"[陪伴ASMR] 查询 TTS 提供商 {pid!r} 异常: {type(exc).__name__}"
+                        )
 
         default_prov = await self._resolve_default_tts_provider(session_umo)
         if default_prov is not None:
             _append("default_tts", default_prov)
 
-        get_all = getattr(self.context, "get_all_tts_providers", None)
-        if callable(get_all) and not chain:
-            try:
-                for prov in get_all() or ():
-                    _append("", prov)
-            except Exception:
-                pass
+        if not chain and live_providers:
+            for prov in live_providers:
+                _append("", prov)
 
         return chain
 

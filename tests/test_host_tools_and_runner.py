@@ -411,7 +411,7 @@ def test_job_runner_concurrency_rerecord_cancellation_and_delivery_fallback(tmp_
 
 
 def test_wakeup_safe_across_astrbot_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify native wake_main_agent fires when available and degrades safely otherwise."""
+    """Verify completion notification never dispatches synthetic wake_main_agent (KV-cache safe)."""
     import sys
     import types
 
@@ -424,9 +424,14 @@ def test_wakeup_safe_across_astrbot_versions(tmp_path: Path, monkeypatch: pytest
         class WakeupContext:
             def __init__(self, has_platform: bool) -> None:
                 self.has_platform = has_platform
+                self.sent: list[tuple[str, Any]] = []
 
             def get_platform_inst(self, pid: str) -> Any | None:
                 return object() if self.has_platform and pid == "aiocqhttp" else None
+
+            async def send_message(self, umo: str, chain: Any) -> bool:
+                self.sent.append((umo, chain))
+                return True
 
         sb = _make_two_seg_storyboard("唤醒测试")
         job = await store.create_job(
@@ -434,7 +439,7 @@ def test_wakeup_safe_across_astrbot_versions(tmp_path: Path, monkeypatch: pytest
         )
         tts_adapter = MultiTtsAdapter(None, cfg_mgr.get_config)
 
-        # Case A: AstrBot agent_wakeup module present + platform adapter present -> calls wake_main_agent
+        # Install a trap wake_main_agent module: completion must emit ZERO synthetic AgentWakeupEvent calls!
         wakeup_calls: list[dict[str, Any]] = []
         fake_wakeup_mod = types.ModuleType("astrbot.core.agent_wakeup")
 
@@ -442,32 +447,38 @@ def test_wakeup_safe_across_astrbot_versions(tmp_path: Path, monkeypatch: pytest
             wakeup_calls.append({"ctx": ctx, **kwargs})
 
         fake_wakeup_mod.wake_main_agent = _fake_wake  # type: ignore[attr-defined]
-
-        fake_sess_mod = types.ModuleType("astrbot.core.platform.message_session")
-
-        class _FakeSession:
-            def __init__(self, platform_id: str) -> None:
-                self.platform_id = platform_id
-
-            @classmethod
-            def from_str(cls, umo: str) -> "_FakeSession":
-                return cls(umo.split(":", 1)[0])
-
-        fake_sess_mod.MessageSession = _FakeSession  # type: ignore[attr-defined]
-
         monkeypatch.setitem(sys.modules, "astrbot.core.agent_wakeup", fake_wakeup_mod)
-        monkeypatch.setitem(sys.modules, "astrbot.core.platform.message_session", fake_sess_mod)
 
-        runner_ok = AsmrJobRunner(workspace, store, tts_adapter, cfg_mgr, context=WakeupContext(True))
-        fired = await runner_ok._fire_completion_wakeup(job, {"delivered": True})
-        assert fired is True
-        assert len(wakeup_calls) == 1
-        assert wakeup_calls[0]["umo"] == "aiocqhttp:FriendMessage:999"
-        assert wakeup_calls[0]["source"] == "plugin"
+        # Case A: Media already delivered -> never calls wake_main_agent and sends no duplicate text banner
+        ctx_ok = WakeupContext(True)
+        runner_ok = AsmrJobRunner(workspace, store, tts_adapter, cfg_mgr, context=ctx_ok)
+        assert await runner_ok._fire_completion_wakeup(job, {"delivered": True}) is False
+        assert wakeup_calls == []
+        assert ctx_ok.sent == []
 
-        # Case B: Platform missing -> safely returns False without raising
-        runner_no_plat = AsmrJobRunner(workspace, store, tts_adapter, cfg_mgr, context=WakeupContext(False))
-        assert await runner_no_plat._fire_completion_wakeup(job, {"delivered": True}) is False
+        # Case B: Gallery fallback notice already sent -> never duplicates plain notice
+        assert (
+            await runner_ok._fire_completion_wakeup(
+                job, {"delivered": False, "fallback_gallery_only": True}
+            )
+            is False
+        )
+        assert wakeup_calls == []
+        assert ctx_ok.sent == []
+
+        # Case C: No artifact or fallback sent yet (e.g. auto_deliver=False) -> direct plain notice, zero LLM wakeup
+        assert await runner_ok._fire_completion_wakeup(job, None) is True
+        assert wakeup_calls == []
+        assert len(ctx_ok.sent) == 1
+        assert ctx_ok.sent[0][0] == "aiocqhttp:FriendMessage:999"
+        assert "唤醒测试" in str(ctx_ok.sent[0][1])
+
+        # Case D: Platform missing -> safely returns False without raising or sending
+        ctx_no_plat = WakeupContext(False)
+        runner_no_plat = AsmrJobRunner(workspace, store, tts_adapter, cfg_mgr, context=ctx_no_plat)
+        assert await runner_no_plat._fire_completion_wakeup(job, None) is False
+        assert wakeup_calls == []
+        assert ctx_no_plat.sent == []
 
     async def _build_completed_job(sb: AsmrStoryboard, umo: str) -> Any:
         from asmr_companion.core.models import AsmrJob as _AsmrJob
