@@ -1010,15 +1010,30 @@
       return true;
     });
 
-    if (countLabel) countLabel.textContent = `共 ${filtered.length} 部作品`;
+    const nextCountText = `共 ${filtered.length} 部作品`;
+    if (countLabel && countLabel.textContent !== nextCountText) {
+      countLabel.textContent = nextCountText;
+    }
 
     if (!filtered.length) {
-      grid.innerHTML = "";
+      if (grid.childElementCount > 0) grid.innerHTML = "";
       empty.hidden = false;
     } else {
       empty.hidden = true;
-      grid.innerHTML = filtered.map((job) => {
-        const selected = job.job_id === state.selectedJobId;
+      const inBridge = Boolean(getPluginBridge());
+      const existingById = new Map();
+      Array.from(grid.children).forEach((el) => {
+        const cid = el?.dataset?.jobCard;
+        if (cid) existingById.set(cid, el);
+      });
+
+      const desiredNodes = [];
+      const desiredIds = new Set();
+
+      filtered.forEach((job) => {
+        const jid = String(job.job_id || "");
+        desiredIds.add(jid);
+        const selected = jid === state.selectedJobId;
         const segCount = job.storyboard?.segments?.length || job.progress?.total_segments || 0;
         const durMin = job.storyboard?.target_duration_min || 0;
         const hasThumb = Boolean(
@@ -1032,13 +1047,12 @@
         const thumbKind = (job.outputs?.thumbnail || job.signed_media_urls?.thumbnail || job.media_urls?.thumbnail) ? "thumbnail" : "cover";
         const pct = Math.round(job.progress?.progress_percent || (job.status === "completed" ? 100 : 0));
         const activeRunning = isActiveStatus(job.status);
-        const inBridge = Boolean(getPluginBridge());
         const usableSignedThumb =
           job.signed_media_urls?.[thumbKind] &&
           !(inBridge && isLoopbackUrl(String(job.signed_media_urls[thumbKind])));
         const cachedThumb =
-          state.mediaTokenCache.get(`${job.job_id}:${thumbKind}`)?.url ||
-          state.mediaDataCache.get(`${job.job_id}:${thumbKind}`) ||
+          state.mediaTokenCache.get(`${jid}:${thumbKind}`)?.url ||
+          state.mediaDataCache.get(`${jid}:${thumbKind}`) ||
           "";
         const thumbSrc = hasThumb
           ? (inBridge
@@ -1046,11 +1060,35 @@
             : jobMediaUrl(job, thumbKind))
           : "";
         const isCoverFallback = job.metrics?.cover_source === "procedural_fallback";
-        return `
-          <article class="work-card ${selected ? "is-selected" : ""}" data-job-card="${esc(job.job_id)}">
-            <button type="button" class="work-cover-btn" data-select-job="${esc(job.job_id)}" aria-label="在影院播放器中打开 ${esc(job.title)}">
+        const roleName = job.storyboard?.role_name || "";
+        const cardSig = JSON.stringify([
+          job.status || "",
+          pct,
+          job.title || "",
+          job.preset_id || "",
+          segCount,
+          durMin,
+          roleName,
+          hasThumb,
+          thumbKind,
+          thumbSrc,
+          isCoverFallback,
+          job.metrics?.cover_source || "",
+          job.updated_at || "",
+        ]);
+
+        const prevEl = existingById.get(jid);
+        if (prevEl && prevEl.dataset.cardSig === cardSig) {
+          prevEl.classList.toggle("is-selected", selected);
+          desiredNodes.push(prevEl);
+          return;
+        }
+
+        const cardHtml = `
+          <article class="work-card ${selected ? "is-selected" : ""}" data-job-card="${esc(jid)}">
+            <button type="button" class="work-cover-btn" data-select-job="${esc(jid)}" aria-label="在影院播放器中打开 ${esc(job.title)}">
               <div class="work-cover-art">
-                ${hasThumb ? `<img ${thumbSrc ? `src="${esc(thumbSrc)}"` : ""} data-cover-job="${esc(job.job_id)}" data-cover-kind="${esc(thumbKind)}" alt="${esc(job.title)} 封面" loading="lazy">` : `<svg class="work-cover-watermark" viewBox="0 0 320 180" fill="none" aria-hidden="true"><circle cx="240" cy="90" r="92" stroke="currentColor" stroke-width="1" stroke-dasharray="4 5"/><circle cx="240" cy="90" r="60" stroke="currentColor" stroke-width="1"/><circle cx="240" cy="90" r="28" stroke="currentColor" stroke-width="1.2"/><circle cx="72" cy="54" r="2.2" fill="currentColor"/><circle cx="118" cy="126" r="1.8" fill="currentColor"/><circle cx="154" cy="42" r="1.5" fill="currentColor"/></svg>`}
+                ${hasThumb ? `<img ${thumbSrc ? `src="${esc(thumbSrc)}"` : ""} data-cover-job="${esc(jid)}" data-cover-kind="${esc(thumbKind)}" alt="${esc(job.title)} 封面" loading="lazy">` : `<svg class="work-cover-watermark" viewBox="0 0 320 180" fill="none" aria-hidden="true"><circle cx="240" cy="90" r="92" stroke="currentColor" stroke-width="1" stroke-dasharray="4 5"/><circle cx="240" cy="90" r="60" stroke="currentColor" stroke-width="1"/><circle cx="240" cy="90" r="28" stroke="currentColor" stroke-width="1.2"/><circle cx="72" cy="54" r="2.2" fill="currentColor"/><circle cx="118" cy="126" r="1.8" fill="currentColor"/><circle cx="154" cy="42" r="1.5" fill="currentColor"/></svg>`}
                 <div class="work-cover-overlay">
                   <span class="pill ${statusPillClass(job.status)}">${esc(STAGE_LABELS[job.status] || job.status)}</span>
                   <span class="pill pill-neutral">${esc(presetNameZh(job.preset_id))}</span>
@@ -1062,34 +1100,62 @@
             </button>
             <div class="work-body">
               <h3>${esc(job.title || "未命名 ASMR 作品")}</h3>
-              ${isCoverFallback ? `<div class="work-cover-fallback-row"><span class="pill pill-warn cover-fallback-pill" data-cover-fallback-badge="${esc(job.job_id)}">星光兜底封面 · 可重试角色封面</span></div>` : ""}
+              ${isCoverFallback ? `<div class="work-cover-fallback-row"><span class="pill pill-warn cover-fallback-pill" data-cover-fallback-badge="${esc(jid)}">星光兜底封面 · 可重试角色封面</span></div>` : ""}
               <div class="work-meta-line">
                 <span class="mono-stat">${segCount} 句分镜</span>
                 <span>·</span>
                 <span class="mono-stat">约 ${durMin} 分钟</span>
-                ${job.storyboard?.role_name ? `<span>·</span><span>${esc(job.storyboard.role_name)}</span>` : ""}
+                ${roleName ? `<span>·</span><span>${esc(roleName)}</span>` : ""}
               </div>
               <div class="work-card-actions">
-                <button type="button" class="btn btn-secondary btn-sm" data-select-job="${esc(job.job_id)}">播放详情</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-rerecord-job="${esc(job.job_id)}">单句微调</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-script-job="${esc(job.job_id)}">剧本</button>
-                <button type="button" class="btn btn-danger btn-sm" data-delete-job="${esc(job.job_id)}" ${activeRunning ? "disabled" : ""} aria-label="删除作品 ${esc(job.title || "")}">删除</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-select-job="${esc(jid)}">播放详情</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-rerecord-job="${esc(jid)}">单句微调</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-script-job="${esc(jid)}">剧本</button>
+                <button type="button" class="btn btn-danger btn-sm" data-delete-job="${esc(jid)}" ${activeRunning ? "disabled" : ""} aria-label="删除作品 ${esc(job.title || "")}">删除</button>
               </div>
             </div>
           </article>
         `;
-      }).join("");
+        const tpl = document.createElement("template");
+        tpl.innerHTML = cardHtml.trim();
+        const nextEl = tpl.content.firstElementChild;
+        if (!nextEl) return;
+        nextEl.dataset.cardSig = cardSig;
 
-      if (getPluginBridge()) {
-        $$("img[data-cover-job]", grid).forEach((img) => {
-          const jid = img.dataset.coverJob;
-          const kind = img.dataset.coverKind || "cover";
-          img.addEventListener("error", () => hydrateImageFromBridgeMediaData(img, jid, kind));
-          if (!img.getAttribute("src")) {
-            hydrateImageFromBridge(img, jid, kind);
+        if (inBridge) {
+          const img = nextEl.querySelector("img[data-cover-job]");
+          if (img) {
+            const cJid = img.dataset.coverJob;
+            const cKind = img.dataset.coverKind || "cover";
+            img.addEventListener("error", () => hydrateImageFromBridgeMediaData(img, cJid, cKind));
+            if (!img.getAttribute("src")) {
+              hydrateImageFromBridge(img, cJid, cKind);
+            }
           }
-        });
-      }
+        }
+        desiredNodes.push(nextEl);
+      });
+
+      Array.from(grid.children).forEach((el) => {
+        const cid = el?.dataset?.jobCard;
+        if (!cid || !desiredIds.has(cid)) {
+          el.remove();
+        }
+      });
+
+      desiredNodes.forEach((node, idx) => {
+        const currentAtIdx = grid.children[idx];
+        if (currentAtIdx === node) return;
+        const prevSame = existingById.get(node.dataset.jobCard);
+        if (prevSame && prevSame !== node && prevSame.parentNode === grid) {
+          grid.replaceChild(node, prevSame);
+          if (grid.children[idx] !== node) {
+            grid.insertBefore(node, grid.children[idx] || null);
+          }
+        } else {
+          grid.insertBefore(node, currentAtIdx || null);
+        }
+      });
     }
 
     renderTheater();

@@ -292,11 +292,12 @@ class AsmrJobStore:
         job_id: str,
         progress: RenderProgress,
         status: str | None = None,
+        allow_from_terminal: bool = False,
     ) -> None:
         now = time.time()
         conn = self._connect_sync()
         try:
-            if status == "queued":
+            if status == "queued" or (allow_from_terminal and status is not None):
                 conn.execute(
                     "UPDATE jobs SET status = ?, progress_json = ?, error = '', updated_at = ? WHERE job_id = ?",
                     (
@@ -333,23 +334,57 @@ class AsmrJobStore:
         self,
         job_id: str,
         storyboard: AsmrStoryboard,
+        session_umo: str | None = None,
+    ) -> None:
+        now = time.time()
+        conn = self._connect_sync()
+        try:
+            if session_umo is not None:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                       SET title = ?, preset_id = ?, storyboard_json = ?, session_umo = ?, updated_at = ?
+                     WHERE job_id = ?
+                    """,
+                    (
+                        storyboard.title,
+                        storyboard.preset_id,
+                        json.dumps(storyboard.to_dict(), ensure_ascii=False),
+                        str(session_umo).strip(),
+                        now,
+                        job_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                       SET title = ?, preset_id = ?, storyboard_json = ?, updated_at = ?
+                     WHERE job_id = ?
+                    """,
+                    (
+                        storyboard.title,
+                        storyboard.preset_id,
+                        json.dumps(storyboard.to_dict(), ensure_ascii=False),
+                        now,
+                        job_id,
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _update_session_umo_sync(
+        self,
+        job_id: str,
+        session_umo: str,
     ) -> None:
         now = time.time()
         conn = self._connect_sync()
         try:
             conn.execute(
-                """
-                UPDATE jobs
-                   SET title = ?, preset_id = ?, storyboard_json = ?, updated_at = ?
-                 WHERE job_id = ?
-                """,
-                (
-                    storyboard.title,
-                    storyboard.preset_id,
-                    json.dumps(storyboard.to_dict(), ensure_ascii=False),
-                    now,
-                    job_id,
-                ),
+                "UPDATE jobs SET session_umo = ?, updated_at = ? WHERE job_id = ?",
+                (str(session_umo or "").strip(), now, job_id),
             )
             conn.commit()
         finally:
@@ -743,17 +778,36 @@ class AsmrJobStore:
         progress: RenderProgress,
         *,
         status: str | None = None,
+        allow_from_terminal: bool = False,
     ) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._update_progress_sync, job_id, progress, status)
+            await asyncio.to_thread(
+                self._update_progress_sync,
+                job_id,
+                progress,
+                status,
+                allow_from_terminal,
+            )
 
     async def update_job_storyboard(
         self,
         job_id: str,
         storyboard: AsmrStoryboard,
+        *,
+        session_umo: str | None = None,
     ) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._update_storyboard_sync, job_id, storyboard)
+            await asyncio.to_thread(
+                self._update_storyboard_sync, job_id, storyboard, session_umo
+            )
+
+    async def update_job_session_umo(
+        self,
+        job_id: str,
+        session_umo: str,
+    ) -> None:
+        async with self._lock:
+            await asyncio.to_thread(self._update_session_umo_sync, job_id, session_umo)
 
     async def complete_job(
         self,

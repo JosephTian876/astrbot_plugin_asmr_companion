@@ -16,8 +16,8 @@
   - 多轨外部素材采用 **互质多周期无缝循环（`build_seamless_loop` + `mix_polymetric_layers`）**，连续播放数小时零机械循环感。
 - **神经 TTS 耳语/气声引擎 + 字幕洁净剥离**
   - 按提供商智能注入 FishAudio S2 / Drama-3 内联耳语与吐息标签（`[ひそひそ声]`/`[耳语]`/`<whisper>`/`[sigh]`/`[exhale]`/`<soft>`/`<slow>`）并柔化感叹号，支持 `whisper_provider_id` / `soft_breath_provider_id` 专属声线路由；`.ass` 字幕与 `.md` 剧本导出时自动剥离全部控制标签。
-- **6 大 LLM 声音导演工具 + 9 大分区 99 项全量配置（4 态脱敏密钥保护）**
-  - 内置 `asmr_list_sound_assets`、`asmr_generate_sound_cue`、`asmr_create_video`、`asmr_job_status`、`asmr_rerecord_segment`、`asmr_list_presets` 与角色中立 `skills/asmr-companion/SKILL.md`。
+- **8 大 LLM 声音导演工具 + 9 大分区 99 项全量配置（4 态脱敏密钥保护）**
+  - 内置 `asmr_list_sound_assets`、`asmr_generate_sound_cue`、`asmr_create_video`（支持 `segments_json` / 多幕 `acts_json` / `theme` 后台分幕编剧 + 拟音感知停顿检验）、`asmr_job_status`、`asmr_manage_job`（`cancel` / `retry` 断点续跑 / `deliver` 重发）、`asmr_rerecord_segment`（V2 全参单句与 `edits_json` 批量精修 + 默认防刷屏静默更新）、`asmr_regenerate_cover`、`asmr_list_presets` 与角色中立 `skills/asmr-companion/SKILL.md`。
   - 全部 99 项配置与 4 预设、7 面板构成 `110` 条全局中/英/拼音/首字母模糊搜索目录；`t2a_api_key` 与 `freesound_api_key` 全程采用 4 态安全脱敏保护，绝不明文回传前端。
 
 ---
@@ -28,7 +28,7 @@
 |---|---|---|---|---|
 | `sleep_whisper` | **耳畔哄睡** | 0.22 m 贴耳气声、柔和左右慢扫耳、轻柔织物与微风、静夜底噪 | `starlight_bokeh`（星光焦外） | `-18.5 LUFS` |
 | `rainy_fireplace` | **雨夜壁炉** | 0.34 m 温润耳语、粉噪细雨 + 泊松雨滴 + 暖炉壁炉噼啪声 | `fireplace_glow`（壁炉暖光） | `-18.0 LUFS` |
-| `heartbeat_hug` | **贴胸心跳** | 0.18 m 亲密拥抱耳语、58 BPM 贴胸心跳 + 轻柔被褥织物声 | `aurora_mist`（极光薄雾） | `-18.5 LUFS` |
+| `heartbeat_hug` | **贴胸心跳** | 0.18 m 亲密拥抱耳语、52 BPM 贴胸心跳 + 轻柔被褥织物声 | `aurora_mist`（极光薄雾） | `-18.5 LUFS` |
 | `morning_soft` | **轻语早安** | 0.42 m 清透轻声、微风与稀疏晨露雨滴、轻盈唤醒节拍 | `rain_window`（窗雨晨光） | `-16.5 LUFS` |
 
 此外支持选择 `custom` 自由调节全部 99 项参数（时长与分镜句数不设硬上限、音频码率 96–320 kbps、分辨率 480p/720p/1080p、响度 -24 至 -12 LUFS、环境混音 0–100%、并发 1–8、缓存保留 1–365 天、重试 1–10 次、静谧静态画卷 / 可选微动效、聊天直传 0=不人为设限遵循真实平台上限、KU100/DVF/仰角、静态 M/S 频谱让位、房间早期反射、神经耳语标签与 AI 声景 T2A）。

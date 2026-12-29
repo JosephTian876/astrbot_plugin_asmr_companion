@@ -185,6 +185,59 @@ def _sanitize_filename(title: str, fallback: str = "asmr_companion") -> str:
     return (cleaned[:64] or fallback)
 
 
+_SEGMENTS_KEY_ARRAY_RE = re.compile(r'"segments"\s*:\s*\[', re.IGNORECASE)
+
+
+def parse_delivery_cues_arg(raw: Any) -> list[str] | None:
+    """Parse delivery_cues from list, JSON array string, comma string, or clear sentinel."""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        return [str(c or "").strip() for c in raw if str(c or "").strip()]
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.lower() in ("none", "clear", "[]"):
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [str(c or "").strip() for c in parsed if str(c or "").strip()]
+        except json.JSONDecodeError:
+            pass
+    return [c.strip() for c in text.replace("，", ",").split(",") if c.strip()]
+
+
+def _normalize_completed_acts(
+    raw: Any,
+    total_acts: int,
+) -> dict[str, list[dict[str, Any]]]:
+    """Normalize persisted per-act checkpoints into ``{str(act_idx): [seg_dict, ...]}``."""
+    result: dict[str, list[dict[str, Any]]] = {}
+    if isinstance(raw, Mapping):
+        for raw_k, raw_v in raw.items():
+            if not isinstance(raw_v, list) or not raw_v:
+                continue
+            try:
+                idx = int(str(raw_k).strip())
+            except (TypeError, ValueError):
+                continue
+            if 0 <= idx < total_acts:
+                cleaned = [dict(x) for x in raw_v if isinstance(x, Mapping)]
+                if cleaned:
+                    result[str(idx)] = cleaned
+    elif isinstance(raw, list):
+        for idx, raw_v in enumerate(raw):
+            if idx >= total_acts:
+                break
+            if isinstance(raw_v, list) and raw_v:
+                cleaned = [dict(x) for x in raw_v if isinstance(x, Mapping)]
+                if cleaned:
+                    result[str(idx)] = cleaned
+    return result
+
+
 def _salvage_truncated_json_array(raw_text: str) -> list[dict[str, Any]]:
     """Recover complete JSON object items from a truncated segment array."""
     text = str(raw_text or "").strip()
@@ -194,7 +247,8 @@ def _salvage_truncated_json_array(raw_text: str) -> list[dict[str, Any]]:
     if fenced:
         text = fenced.group(1).strip()
 
-    arr_pos = text.find("[")
+    seg_match = _SEGMENTS_KEY_ARRAY_RE.search(text)
+    arr_pos = (seg_match.end() - 1) if seg_match is not None else text.find("[")
     if arr_pos == -1:
         return []
     decoder = json.JSONDecoder()
@@ -319,18 +373,8 @@ def _apply_segment_patch(old: AsmrSegment, patch: Mapping[str, Any]) -> AsmrSegm
     else:
         new_dist_end = old.distance_end_m
 
-    if delivery_cues is None:
-        new_cues: list[str] = list(old.delivery_cues)
-    elif isinstance(delivery_cues, str):
-        stripped = delivery_cues.strip()
-        if stripped.lower() in ("none", "clear", "[]"):
-            new_cues = []
-        else:
-            new_cues = [
-                c.strip() for c in stripped.replace("，", ",").split(",") if c.strip()
-            ]
-    else:
-        new_cues = list(delivery_cues)
+    parsed_cues = parse_delivery_cues_arg(delivery_cues)
+    new_cues: list[str] = list(old.delivery_cues) if parsed_cues is None else parsed_cues
 
     return AsmrSegment(
         index=old.index,
@@ -469,6 +513,19 @@ class AsmrJobRunner:
         task = self._tasks.get(job_id)
         return task is not None and not task.done()
 
+    async def _await_finishing_tail_if_terminal(self, job_id: str) -> None:
+        """Wait briefly if DB already recorded a terminal state while cleanup tail winds down."""
+        task = self._tasks.get(job_id)
+        if task is None or task.done() or job_id in self._reserved_job_ids:
+            return
+        await self.job_store.initialize()
+        job = await self.job_store.get_job(job_id)
+        if job is not None and job.status in ("completed", "failed", "cancelled"):
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                pass
+
     async def notify_config_updated(self) -> None:
         """Wake waiting queued jobs if max_concurrent_jobs was raised at runtime."""
         async with self._slot_cond:
@@ -525,6 +582,7 @@ class AsmrJobRunner:
         owner_id: str = "",
         session_umo: str = "",
         auto_deliver: bool | None = None,
+        notify_on_complete: bool = True,
         job_id: str | None = None,
         _pre_reserved: bool = False,
     ) -> AsmrJob:
@@ -572,6 +630,9 @@ class AsmrJobRunner:
                 job.storyboard = sb
                 job.status = "queued"
                 job.error = ""
+                clean_umo = str(session_umo or "").strip()
+                if clean_umo and clean_umo != job.session_umo:
+                    job.session_umo = clean_umo
                 job.progress = RenderProgress(
                     job_id=job.job_id,
                     stage="queued",
@@ -581,8 +642,14 @@ class AsmrJobRunner:
                     message="已加入渲染队列",
                     updated_at=time.time(),
                 )
-                await self.job_store.update_job_storyboard(job.job_id, sb)
-                await self.job_store.update_job_progress(job.job_id, job.progress, status="queued")
+                await self.job_store.update_job_storyboard(
+                    job.job_id,
+                    sb,
+                    session_umo=job.session_umo if clean_umo else None,
+                )
+                await self.job_store.update_job_progress(
+                    job.job_id, job.progress, status="queued", allow_from_terminal=True
+                )
             else:
                 job = AsmrJob(
                     job_id=job_id or "",
@@ -605,6 +672,7 @@ class AsmrJobRunner:
                     owner_id=job.owner_id,
                     session_umo=job.session_umo,
                     auto_deliver=bool(auto_deliver),
+                    notify_on_complete=bool(notify_on_complete),
                     cancel_event=cancel_event,
                 ),
                 name=f"asmr_job_{job.job_id}",
@@ -798,32 +866,22 @@ class AsmrJobRunner:
         target_duration_min: float,
         default_distance_m: float,
         act_count: int = 0,
-        completed_acts: list[list[dict[str, Any]]] | None = None,
+        completed_acts: Mapping[str, list[dict[str, Any]]] | list[list[dict[str, Any]]] | None = None,
         cancel_event: asyncio.Event | None = None,
         on_act_progress: Callable[[int, int, int, str], Awaitable[None]] | None = None,
-        on_act_saved: Callable[[list[list[dict[str, Any]]], list[str]], Awaitable[None]] | None = None,
-    ) -> tuple[list[AsmrSegment], list[list[dict[str, Any]]], list[str]]:
-        """Draft a long-form ASMR script across bounded acts with per-act retry,
-        continuity handoff, and truncated-JSON salvage."""
+        on_act_saved: Callable[[dict[str, list[dict[str, Any]]], list[str]], Awaitable[None]] | None = None,
+    ) -> tuple[list[AsmrSegment], dict[str, list[dict[str, Any]]], list[str], list[int]]:
+        """Draft a long-form ASMR script across indexed acts with per-act retry,
+        continuity handoff, indexed checkpoint resume, and truncated-JSON salvage."""
         if self.llm_scripter is None:
-            return [], [], ["未配置分镜编剧 LLM"]
+            return [], {}, ["未配置分镜编剧 LLM"], []
 
         plans = _plan_acts_for_duration(target_duration_min, act_count=act_count)
         total_acts = len(plans)
-        acts_store: list[list[dict[str, Any]]] = [
-            list(a) for a in (completed_acts or ()) if isinstance(a, list) and a
-        ]
-        assembled: list[AsmrSegment] = []
-        for saved_act in acts_store:
-            for item in saved_act:
-                try:
-                    assembled.append(
-                        AsmrSegment.from_dict(dict(item), default_index=len(assembled))
-                    )
-                except ValueError:
-                    continue
+        acts_map = _normalize_completed_acts(completed_acts, total_acts)
 
         warnings: list[str] = []
+        failed_act_indices: list[int] = []
         system_prompt = (
             "你是一位细腻的 3D ASMR 分镜编剧。仅输出合法 JSON 数组，严禁输出任何多余文字。"
             "每个元素字段：text_spoken（35-70字自然贴耳台词，可用半角[...]写语气/呼吸，禁用圆括号）、"
@@ -835,18 +893,39 @@ class AsmrJobRunner:
             "text_subtitle_primary 与 text_spoken 相同时请省略以省 token。"
         )
 
-        start_act_idx = len(acts_store)
-        for act_idx in range(start_act_idx, total_acts):
+        def _drafted_count() -> int:
+            return sum(len(items) for items in acts_map.values())
+
+        def _prev_tail_segments(cur_act_idx: int) -> list[AsmrSegment]:
+            for prev_idx in range(cur_act_idx - 1, -1, -1):
+                saved_list = acts_map.get(str(prev_idx))
+                if not saved_list:
+                    continue
+                tail_objs: list[AsmrSegment] = []
+                for item in saved_list[-2:]:
+                    try:
+                        tail_objs.append(AsmrSegment.from_dict(dict(item), default_index=0))
+                    except ValueError:
+                        continue
+                if tail_objs:
+                    return tail_objs
+            return []
+
+        for act_idx in range(total_acts):
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError("Multi-act scripting cancelled")
 
+            act_key = str(act_idx)
+            if act_key in acts_map and acts_map[act_key]:
+                continue
+
             act_label, seg_budget = plans[act_idx]
             if on_act_progress is not None:
-                await on_act_progress(act_idx + 1, total_acts, len(assembled), act_label)
+                await on_act_progress(act_idx + 1, total_acts, _drafted_count(), act_label)
 
             continuity_hint = ""
-            if assembled:
-                tail = assembled[-2:]
+            tail = _prev_tail_segments(act_idx)
+            if tail:
                 tail_lines = " / ".join(s.text_spoken[:42] for s in tail)
                 last_seg = tail[-1]
                 continuity_hint = (
@@ -884,7 +963,7 @@ class AsmrJobRunner:
                             try:
                                 seg = AsmrSegment.from_dict(
                                     dict(item),
-                                    default_index=len(assembled) + len(act_segments),
+                                    default_index=len(act_segments),
                                 )
                                 act_segments.append(seg)
                             except ValueError:
@@ -902,20 +981,32 @@ class AsmrJobRunner:
                     )
 
             if act_segments:
-                acts_store.append([s.to_dict() for s in act_segments])
-                assembled.extend(act_segments)
+                acts_map[act_key] = [s.to_dict() for s in act_segments]
                 if on_act_saved is not None:
-                    await on_act_saved(acts_store, warnings)
+                    await on_act_saved(dict(acts_map), list(warnings))
             else:
-                warnings.append(f"{act_label} 编剧跳过（{last_err or '空输出'}）")
+                failed_act_indices.append(act_idx)
+                warnings.append(f"{act_label} 编剧失败（{last_err or '空输出'}）")
                 logger.warning(
-                    f"[陪伴ASMR] 任务 {job_id} {act_label} 重试后仍为空，已容错继续组装其余幕"
+                    f"[陪伴ASMR] 任务 {job_id} {act_label} 重试后仍为空，已记录缺失幕索引 {act_idx}"
                 )
 
-        # Re-index cleanly 0..N-1
+        # Assemble strictly in act order 0..total_acts-1 and re-index cleanly 0..N-1
+        assembled: list[AsmrSegment] = []
+        for act_idx in range(total_acts):
+            saved_list = acts_map.get(str(act_idx))
+            if not saved_list:
+                continue
+            for item in saved_list:
+                try:
+                    assembled.append(
+                        AsmrSegment.from_dict(dict(item), default_index=len(assembled))
+                    )
+                except ValueError:
+                    continue
         for idx, seg in enumerate(assembled):
             seg.index = idx
-        return assembled, acts_store, warnings
+        return assembled, acts_map, warnings, failed_act_indices
 
     async def submit_delegated_script_job(
         self,
@@ -1000,13 +1091,13 @@ class AsmrJobRunner:
 
             plans = _plan_acts_for_duration(eff_dur, act_count=act_count)
             existing = await self.job_store.get_job(job_id) if job_id else None
-            prior_acts: list[list[dict[str, Any]]] = []
+            prior_acts: dict[str, list[dict[str, Any]]] = {}
             if existing is not None and isinstance(existing.storyboard.metadata, Mapping):
                 ds_prev = existing.storyboard.metadata.get("delegated_script")
-                if isinstance(ds_prev, Mapping) and isinstance(ds_prev.get("completed_acts"), list):
-                    prior_acts = [
-                        list(a) for a in ds_prev["completed_acts"] if isinstance(a, list) and a
-                    ]
+                if isinstance(ds_prev, Mapping):
+                    prior_acts = _normalize_completed_acts(
+                        ds_prev.get("completed_acts"), len(plans)
+                    )
 
             placeholder_sb = AsmrStoryboard(
                 title=clean_title,
@@ -1054,10 +1145,20 @@ class AsmrJobRunner:
                 job.error = ""
                 init_prog.job_id = job.job_id
                 job.progress = init_prog
-                if session_umo and not job.session_umo:
-                    job.session_umo = str(session_umo).strip()
-                await self.job_store.update_job_storyboard(job.job_id, placeholder_sb)
-                await self.job_store.update_job_progress(job.job_id, init_prog, status="scripting")
+                clean_umo = str(session_umo or "").strip()
+                if clean_umo and clean_umo != job.session_umo:
+                    job.session_umo = clean_umo
+                await self.job_store.update_job_storyboard(
+                    job.job_id,
+                    placeholder_sb,
+                    session_umo=job.session_umo if clean_umo else None,
+                )
+                await self.job_store.update_job_progress(
+                    job.job_id,
+                    init_prog,
+                    status="scripting",
+                    allow_from_terminal=True,
+                )
             else:
                 job = AsmrJob(
                     job_id=job_id or "",
@@ -1105,6 +1206,7 @@ class AsmrJobRunner:
         edits: Sequence[Mapping[str, Any]],
         *,
         auto_deliver: bool = False,
+        session_umo: str = "",
     ) -> tuple[AsmrJob, list[int]]:
         """Atomically edit one or more segments and enqueue a single checkpoint-reusing re-render."""
         clean_id = str(job_id or "").strip()
@@ -1112,6 +1214,7 @@ class AsmrJobRunner:
             raise ValueError("job_id 不能为空")
         if not edits:
             raise ValueError("edits 不能为空，至少需要修改 1 条分镜")
+        await self._await_finishing_tail_if_terminal(clean_id)
         if self.is_job_active(clean_id):
             raise JobConflictError(f"任务 {clean_id} 正在渲染中，无法同时重录分镜。")
         self._reserved_job_ids.add(clean_id)
@@ -1120,6 +1223,13 @@ class AsmrJobRunner:
             job = await self.job_store.get_job(clean_id)
             if job is None:
                 raise JobNotFoundError(f"任务不存在: {clean_id}")
+
+            meta = job.storyboard.metadata if isinstance(job.storyboard.metadata, Mapping) else {}
+            ds_meta = meta.get("delegated_script")
+            if isinstance(ds_meta, Mapping) and ds_meta.get("pending"):
+                raise JobConflictError(
+                    f"任务 {clean_id} 尚处于后台分幕编剧未完成状态，请先调用 asmr_manage_job(action='retry', job_id='{clean_id}') 完成分幕编剧后再重录分镜。"
+                )
 
             sb = job.storyboard
             new_segments = list(sb.segments)
@@ -1158,11 +1268,13 @@ class AsmrJobRunner:
                 metadata=dict(sb.metadata),
                 enforce_pacing=False,
             )
+            eff_umo = str(session_umo or job.session_umo or "").strip()
             submitted = await self.submit_storyboard(
                 updated_sb,
                 owner_id=job.owner_id,
-                session_umo=job.session_umo,
+                session_umo=eff_umo,
                 auto_deliver=bool(auto_deliver),
+                notify_on_complete=bool(auto_deliver),
                 job_id=job.job_id,
                 _pre_reserved=True,
             )
@@ -1193,6 +1305,7 @@ class AsmrJobRunner:
         voice_override: str | None = None,
         force_new_take: bool = False,
         auto_deliver: bool = False,
+        session_umo: str = "",
     ) -> AsmrJob:
         """Edit one segment and enqueue a checkpoint-reusing re-render."""
         patch: dict[str, Any] = {
@@ -1220,6 +1333,7 @@ class AsmrJobRunner:
             job_id,
             [patch],
             auto_deliver=auto_deliver,
+            session_umo=session_umo,
         )
         return job
 
@@ -1239,6 +1353,7 @@ class AsmrJobRunner:
         clean_id = str(job_id or "").strip()
         if not clean_id:
             raise ValueError("job_id 不能为空")
+        await self._await_finishing_tail_if_terminal(clean_id)
         if self.is_job_active(clean_id):
             raise JobConflictError(f"任务 {clean_id} 正在执行中，无需重复续跑。")
 
@@ -1253,7 +1368,7 @@ class AsmrJobRunner:
                     f"任务 {clean_id} 已渲染完成；如需重发成品请使用 deliver，如需修改单句请使用 asmr_rerecord_segment。"
                 )
 
-            eff_umo = str(job.session_umo or session_umo or "").strip()
+            eff_umo = str(session_umo or job.session_umo or "").strip()
             meta = job.storyboard.metadata if isinstance(job.storyboard.metadata, Mapping) else {}
             ds_meta = meta.get("delegated_script")
             if isinstance(ds_meta, Mapping) and ds_meta.get("pending"):
@@ -1299,6 +1414,7 @@ class AsmrJobRunner:
         preferred_route: str = "",
         visual_theme: str = "",
         auto_deliver: bool = False,
+        session_umo: str = "",
         wait: bool = False,
     ) -> AsmrJob:
         """Fast zero-TTS / zero-DSP cover regeneration and video-only remux (-c:a copy)."""
@@ -1307,6 +1423,7 @@ class AsmrJobRunner:
         clean_id = str(job_id or "").strip()
         if not clean_id:
             raise ValueError("必须提供有效的 job_id")
+        await self._await_finishing_tail_if_terminal(clean_id)
         if self.is_job_active(clean_id):
             raise JobConflictError(f"任务 {clean_id} 正在执行中，请等待完成或先取消后再重绘封面。")
 
@@ -1351,6 +1468,11 @@ class AsmrJobRunner:
                     custom_cover_bytes=custom_cover_bytes,
                 )
                 staged_custom_path = str(staged_p)
+
+            clean_umo = str(session_umo or "").strip()
+            if clean_umo and clean_umo != job.session_umo:
+                job.session_umo = clean_umo
+                await self.job_store.update_job_session_umo(clean_id, clean_umo)
 
             total_segs = len(job.storyboard.segments)
             init_prog = RenderProgress(
@@ -1807,7 +1929,7 @@ class AsmrJobRunner:
         preset_name: str,
         default_distance_m: float,
         act_count: int,
-        completed_acts: list[list[dict[str, Any]]],
+        completed_acts: Mapping[str, list[dict[str, Any]]] | list[list[dict[str, Any]]],
         owner_id: str,
         session_umo: str,
         auto_deliver: bool,
@@ -1817,6 +1939,11 @@ class AsmrJobRunner:
         slot_acquired = False
         terminal_sse: tuple[str, dict[str, Any]] | None = None
         handed_off = False
+        plans = _plan_acts_for_duration(
+            placeholder_sb.target_duration_min, act_count=act_count
+        )
+        total_planned_acts = max(1, len(plans))
+        planned_total_segments = max(1, sum(n for _, n in plans))
         try:
             await self._acquire_slot(job_id, cancel_event)
             slot_acquired = True
@@ -1830,7 +1957,7 @@ class AsmrJobRunner:
                     stage="scripting",
                     progress_percent=round(pct, 1),
                     current_segment=drafted_so_far,
-                    total_segments=max(drafted_so_far, 1),
+                    total_segments=max(planned_total_segments, drafted_so_far),
                     message=f"正在分幕编剧：{label}（{act_num}/{total_acts}）",
                     updated_at=time.time(),
                 )
@@ -1838,12 +1965,14 @@ class AsmrJobRunner:
                 self._publish_sse(job_id, "progress", prog.to_dict())
 
             async def _on_act_saved(
-                saved_acts: list[list[dict[str, Any]]], cur_warnings: list[str]
+                saved_acts: dict[str, list[dict[str, Any]]], cur_warnings: list[str]
             ) -> None:
                 ckpt_meta = dict(placeholder_sb.metadata)
                 ckpt_ds = dict(ckpt_meta.get("delegated_script") or {})
                 ckpt_ds["pending"] = True
-                ckpt_ds["completed_acts"] = [list(a) for a in saved_acts]
+                ckpt_ds["completed_acts"] = {
+                    str(k): list(v) for k, v in saved_acts.items()
+                }
                 ckpt_ds["warnings"] = list(cur_warnings)
                 ckpt_meta["delegated_script"] = ckpt_ds
                 ckpt_sb = AsmrStoryboard(
@@ -1866,7 +1995,12 @@ class AsmrJobRunner:
                 )
                 await self.job_store.update_job_storyboard(job_id, ckpt_sb)
 
-            segments, acts_store, script_warnings = await self._draft_multi_act_segments_via_llm(
+            (
+                segments,
+                acts_map,
+                script_warnings,
+                failed_act_indices,
+            ) = await self._draft_multi_act_segments_via_llm(
                 job_id=job_id,
                 theme=theme,
                 preset_name=preset_name,
@@ -1880,19 +2014,33 @@ class AsmrJobRunner:
                 on_act_saved=_on_act_saved,
             )
 
-            # Persist checkpointed acts in metadata so retry can resume on failure
+            # Persist indexed checkpointed acts in metadata so retry can resume missing acts only
             updated_meta = dict(placeholder_sb.metadata)
             ds_info = dict(updated_meta.get("delegated_script") or {})
-            ds_info["completed_acts"] = acts_store
-            ds_info["warnings"] = script_warnings
+            ds_info["completed_acts"] = {str(k): list(v) for k, v in acts_map.items()}
+            ds_info["failed_acts"] = list(failed_act_indices)
+            ds_info["warnings"] = list(script_warnings)
 
-            if not segments:
+            failed_ratio = len(failed_act_indices) / float(total_planned_acts)
+            critical_edge_missing = total_planned_acts >= 2 and (
+                0 in failed_act_indices or (total_planned_acts - 1) in failed_act_indices
+            )
+            too_incomplete = (
+                not segments
+                or (total_planned_acts >= 2 and (failed_ratio > 0.30 or critical_edge_missing))
+            )
+
+            if too_incomplete:
                 ds_info["pending"] = True
                 updated_meta["delegated_script"] = ds_info
+                missing_labels = ", ".join(f"第{idx + 1}幕" for idx in failed_act_indices)
+                reason_tail = (
+                    "；".join(script_warnings[:3]) if script_warnings else "LLM 返回空内容"
+                )
                 err_msg = (
-                    "分幕编剧未能生成有效分镜（"
-                    + ("；".join(script_warnings[:3]) if script_warnings else "LLM 返回空内容")
-                    + "），请检查剧本 LLM 配置或使用 asmr_manage_job(action='retry') 重试。"
+                    f"分幕编剧未达完整度要求（已完成 {len(acts_map)}/{total_planned_acts} 幕"
+                    + (f"，缺失 {missing_labels}" if missing_labels else "")
+                    + f"：{reason_tail}），已完成幕已断点保存，请调用 asmr_manage_job(action='retry') 补齐缺失幕。"
                 )
                 failed_sb = AsmrStoryboard(
                     title=placeholder_sb.title,
@@ -1926,11 +2074,43 @@ class AsmrJobRunner:
                 )
                 return
 
+            # Gently clamp excessive uncovered pauses when LLM slipped without allow_long_pauses
+            if not placeholder_sb.allow_long_pauses and len(segments) >= 2:
+                probe_sb = AsmrStoryboard(
+                    title=placeholder_sb.title,
+                    subtitle=placeholder_sb.subtitle,
+                    preset_id=placeholder_sb.preset_id,
+                    language_pair=placeholder_sb.language_pair,
+                    role_name=placeholder_sb.role_name,
+                    target_duration_min=placeholder_sb.target_duration_min,
+                    segments=segments,
+                    binaural=placeholder_sb.binaural,
+                    soundscape=placeholder_sb.soundscape,
+                    subtitle_style=placeholder_sb.subtitle_style,
+                    video=placeholder_sb.video,
+                    audio_layers=list(placeholder_sb.audio_layers),
+                    foley_cues=list(placeholder_sb.foley_cues),
+                    allow_long_pauses=False,
+                    metadata=updated_meta,
+                    enforce_pacing=False,
+                )
+                clamped_cnt = 0
+                for seg in segments[:-1]:
+                    covered = probe_sb._foley_covered_pause_sec(seg.index, seg.pause_after_sec)
+                    uncovered = seg.pause_after_sec - covered
+                    if uncovered > 3.5:
+                        seg.pause_after_sec = round(covered + 3.5, 2)
+                        clamped_cnt += 1
+                if clamped_cnt:
+                    script_warnings.append(
+                        f"已柔和收敛 {clamped_cnt} 处无拟音覆盖的超长停顿至 <=3.5s"
+                    )
+
             ds_info["pending"] = False
+            ds_info["warnings"] = list(script_warnings)
             ds_info["assembled_segment_count"] = len(segments)
             updated_meta["delegated_script"] = ds_info
 
-            # Keep pauses healthy if LLM slipped slightly over median without foley cues
             final_sb = AsmrStoryboard(
                 title=placeholder_sb.title,
                 subtitle=placeholder_sb.subtitle,
@@ -1950,14 +2130,18 @@ class AsmrJobRunner:
                 enforce_pacing=False,
             )
             await self.job_store.update_job_storyboard(job_id, final_sb)
+            warn_suffix = (
+                f"（提示：{'；'.join(script_warnings[:2])}）" if script_warnings else ""
+            )
             ready_prog = RenderProgress(
                 job_id=job_id,
                 stage="scripting",
                 progress_percent=15.0,
                 current_segment=0,
                 total_segments=len(segments),
-                message=f"分幕编剧完成（共 {len(acts_store)} 幕 / {len(segments)} 句），开始录制渲染…",
+                message=f"分幕编剧完成（共 {len(acts_map)}/{total_planned_acts} 幕 / {len(segments)} 句），开始录制渲染…{warn_suffix}",
                 updated_at=time.time(),
+                metrics={"script_warnings": list(script_warnings)} if script_warnings else {},
             )
             await self.job_store.update_job_progress(job_id, ready_prog, status="queued")
             self._publish_sse(job_id, "progress", ready_prog.to_dict())
@@ -1972,6 +2156,7 @@ class AsmrJobRunner:
                 owner_id=owner_id,
                 session_umo=session_umo,
                 auto_deliver=auto_deliver,
+                notify_on_complete=True,
                 cancel_event=cancel_event,
             )
         except asyncio.CancelledError:
@@ -2025,6 +2210,7 @@ class AsmrJobRunner:
         owner_id: str,
         session_umo: str,
         auto_deliver: bool,
+        notify_on_complete: bool = True,
         cancel_event: asyncio.Event,
     ) -> None:
         slot_acquired = False
@@ -2169,7 +2355,7 @@ class AsmrJobRunner:
                     delivery_receipt=delivery_receipt,
                 )
 
-            if session_umo:
+            if session_umo and notify_on_complete:
                 await self._fire_completion_wakeup(finished_job, delivery_receipt)
 
             # Enforce configured checkpoint cache retention policy after render
@@ -2640,4 +2826,5 @@ __all__ = [
     "MAX_SSE_PER_JOB",
     "PluginDisabledError",
     "SseLimitExceededError",
+    "parse_delivery_cues_arg",
 ]

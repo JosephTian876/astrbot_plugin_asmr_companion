@@ -1112,7 +1112,14 @@ class AsmrRenderPipeline:
         if existing is not None:
             job = existing
             job.storyboard = storyboard
-            await self.job_store.update_job_storyboard(job.job_id, storyboard)
+            clean_umo = str(session_umo or "").strip()
+            if clean_umo and clean_umo != job.session_umo:
+                job.session_umo = clean_umo
+                await self.job_store.update_job_storyboard(
+                    job.job_id, storyboard, session_umo=clean_umo
+                )
+            else:
+                await self.job_store.update_job_storyboard(job.job_id, storyboard)
         else:
             job = AsmrJob(
                 job_id=job_id or "",
@@ -1441,6 +1448,13 @@ class AsmrRenderPipeline:
                 "cover_fallback_reason": cover_fallback_reason,
                 "cover_attempts": cover_attempts,
             }
+            ds_meta = (
+                storyboard.metadata.get("delegated_script")
+                if isinstance(storyboard.metadata, dict)
+                else None
+            )
+            if isinstance(ds_meta, dict) and isinstance(ds_meta.get("warnings"), list) and ds_meta["warnings"]:
+                metrics["script_warnings"] = list(ds_meta["warnings"])
 
             out_fmt = storyboard.video.output_format
             if out_fmt in ("mp4", "both"):

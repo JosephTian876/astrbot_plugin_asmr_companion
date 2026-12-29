@@ -41,6 +41,7 @@ if __package__:
         JobConflictError,
         JobNotFoundError,
         PluginDisabledError,
+        parse_delivery_cues_arg,
     )
     from .asmr_companion.astrbot_host.tts_adapter import MultiTtsAdapter
     from .asmr_companion.astrbot_host.web_api import (
@@ -75,6 +76,7 @@ else:
         JobConflictError,
         JobNotFoundError,
         PluginDisabledError,
+        parse_delivery_cues_arg,
     )
     from asmr_companion.astrbot_host.tts_adapter import MultiTtsAdapter
     from asmr_companion.astrbot_host.web_api import (
@@ -164,6 +166,21 @@ def _event_identity(event: Any) -> tuple[str, str]:
             owner_id = ""
     session_umo = str(getattr(event, "unified_msg_origin", "") or "").strip()
     return owner_id, session_umo
+
+
+def _safe_is_admin(event: Any) -> bool:
+    if event is None:
+        return False
+    fn = getattr(event, "is_admin", None)
+    if callable(fn):
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+    return False
+
+
+_SEGMENTS_KEY_ARRAY_RE = re.compile(r'"segments"\s*:\s*\[', re.IGNORECASE)
 
 
 _KNOWN_PRESET_IDS: frozenset[str] = frozenset({*BUILTIN_PRESETS.keys(), "custom"})
@@ -316,7 +333,8 @@ def _salvage_truncated_segments_json(raw: Any) -> list[dict[str, Any]]:
     if fenced:
         text = fenced.group(1).strip()
 
-    arr_pos = text.find("[")
+    seg_match = _SEGMENTS_KEY_ARRAY_RE.search(text)
+    arr_pos = (seg_match.end() - 1) if seg_match is not None else text.find("[")
     if arr_pos == -1:
         return []
     decoder = json.JSONDecoder()
@@ -338,25 +356,7 @@ def _salvage_truncated_segments_json(raw: Any) -> list[dict[str, Any]]:
     return salvaged
 
 
-def _parse_delivery_cues_arg(raw: Any) -> list[str] | None:
-    """Parse delivery_cues tool argument; empty string/None keeps existing cues unchanged."""
-    if raw is None:
-        return None
-    if isinstance(raw, (list, tuple)):
-        return [str(c or "").strip() for c in raw if str(c or "").strip()]
-    text = str(raw).strip()
-    if not text:
-        return None
-    if text.lower() in ("none", "clear", "[]"):
-        return []
-    if text.startswith("["):
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, list):
-                return [str(c or "").strip() for c in parsed if str(c or "").strip()]
-        except json.JSONDecodeError:
-            pass
-    return [c.strip() for c in text.replace("，", ",").split(",") if c.strip()]
+_parse_delivery_cues_arg = parse_delivery_cues_arg
 
 
 def _assemble_acts_payload(
@@ -439,42 +439,75 @@ def _assemble_acts_payload(
             warnings.append(f"第 {act_idx + 1} 幕无有效分镜，已自动跳过")
             continue
 
-        offset = len(merged_segments)
-        valid_in_act = 0
-        for seg_raw in act_segs_raw:
+        local_to_global: dict[int, int] = {}
+        valid_global_indices: list[int] = []
+        for local_idx, seg_raw in enumerate(act_segs_raw):
             if not isinstance(seg_raw, Mapping):
                 continue
             if not str(seg_raw.get("text_spoken") or "").strip():
                 continue
             seg_copy = dict(seg_raw)
-            seg_copy["index"] = len(merged_segments)
+            global_idx = len(merged_segments)
+            seg_copy["index"] = global_idx
             merged_segments.append(seg_copy)
-            valid_in_act += 1
+            local_to_global[local_idx] = global_idx
+            valid_global_indices.append(global_idx)
 
-        if valid_in_act == 0:
+        if not valid_global_indices:
             warnings.append(f"第 {act_idx + 1} 幕缺少有效台词，已自动跳过")
             continue
+
+        def _remap_act_seg_index(raw_local_idx: Any, *, field_name: str) -> int | None:
+            try:
+                loc = int(raw_local_idx)
+            except (TypeError, ValueError):
+                return None
+            if loc < 0:
+                warnings.append(
+                    f"第 {act_idx + 1} 幕 foley_cue {field_name}={loc} 为负数，已忽略该非法锚点"
+                )
+                return None
+            if loc in local_to_global:
+                return local_to_global[loc]
+            if loc < len(act_segs_raw):
+                for cand in range(loc + 1, len(act_segs_raw)):
+                    if cand in local_to_global:
+                        return local_to_global[cand]
+                return valid_global_indices[-1]
+            warnings.append(
+                f"第 {act_idx + 1} 幕 foley_cue {field_name}={loc} 越界，已收敛至本幕末句"
+            )
+            return valid_global_indices[-1]
 
         if isinstance(act_cues_raw, list):
             for cue_raw in act_cues_raw:
                 if not isinstance(cue_raw, Mapping):
                     continue
                 cue_copy = dict(cue_raw)
+                skip_cue = False
                 if cue_copy.get("anchor_segment_index") not in (None, ""):
-                    try:
-                        cue_copy["anchor_segment_index"] = (
-                            int(cue_copy["anchor_segment_index"]) + offset
-                        )
-                    except (TypeError, ValueError):
-                        pass
-                if cue_copy.get("span_end_segment_index") not in (None, ""):
-                    try:
-                        cue_copy["span_end_segment_index"] = (
-                            int(cue_copy["span_end_segment_index"]) + offset
-                        )
-                    except (TypeError, ValueError):
-                        pass
-                shifted_cues.append(cue_copy)
+                    mapped_anchor = _remap_act_seg_index(
+                        cue_copy["anchor_segment_index"],
+                        field_name="anchor_segment_index",
+                    )
+                    if mapped_anchor is None:
+                        skip_cue = True
+                    else:
+                        cue_copy["anchor_segment_index"] = mapped_anchor
+                if not skip_cue and cue_copy.get("span_end_segment_index") not in (None, ""):
+                    mapped_end = _remap_act_seg_index(
+                        cue_copy["span_end_segment_index"],
+                        field_name="span_end_segment_index",
+                    )
+                    if mapped_end is None:
+                        cue_copy.pop("span_end_segment_index", None)
+                    else:
+                        anchor_val = cue_copy.get("anchor_segment_index")
+                        if isinstance(anchor_val, int) and mapped_end < anchor_val:
+                            mapped_end = anchor_val
+                        cue_copy["span_end_segment_index"] = mapped_end
+                if not skip_cue:
+                    shifted_cues.append(cue_copy)
 
     if not merged_segments:
         raise ValueError("acts_json 中未解析出任何有效分镜")
@@ -1092,14 +1125,36 @@ class AsmrCompanionPlugin(Star):
 
         # Mode A: Delegated background multi-act scripting (segments_json & acts_json omitted, theme given)
         if not has_segments and not has_acts and clean_theme:
+            if spilled_kwargs:
+                logger.info(
+                    f"[{PLUGIN_DISPLAY_NAME}] Mode A 容错解析从溢出尾部恢复参数: "
+                    f"{sorted(spilled_kwargs.keys())}"
+                )
             eff_preset_id = str(preset_id or "sleep_whisper").strip() or "sleep_whisper"
+            if eff_preset_id == "sleep_whisper" and "preset_id" in spilled_kwargs:
+                eff_preset_id = str(spilled_kwargs["preset_id"])
+            eff_visual_theme = str(visual_theme or "").strip()
+            if not eff_visual_theme and "visual_theme" in spilled_kwargs:
+                eff_visual_theme = str(spilled_kwargs["visual_theme"])
+            eff_duration_raw: Any = target_duration_min
+            if (
+                eff_duration_raw is None
+                or (
+                    isinstance(eff_duration_raw, (int, float))
+                    and not isinstance(eff_duration_raw, bool)
+                    and abs(float(eff_duration_raw) - 12.0) < 1e-9
+                )
+            ) and "target_duration_min" in spilled_kwargs:
+                eff_duration_raw = spilled_kwargs["target_duration_min"]
             eff_title = str(title or "").strip()
+            if not eff_title and "title" in spilled_kwargs:
+                eff_title = str(spilled_kwargs["title"]).strip()
             if not eff_title:
                 eff_title = await self._synthesize_default_title(
                     eff_preset_id, owner_id=owner_id
                 )
             try:
-                duration_val = float(target_duration_min)
+                duration_val = float(eff_duration_raw)
                 act_cnt = int(act_count or 0)
                 job = await self.job_runner.submit_delegated_script_job(
                     theme=clean_theme,
@@ -1108,7 +1163,7 @@ class AsmrCompanionPlugin(Star):
                     language_pair=str(language_pair or "ja-zh").strip(),
                     target_duration_min=duration_val,
                     act_count=act_cnt,
-                    visual_theme=str(visual_theme or "").strip(),
+                    visual_theme=eff_visual_theme,
                     audio_layers=audio_layers_list,
                     foley_cues=foley_cues_list,
                     mix_mode=str(mix_mode or "").strip(),
@@ -1307,6 +1362,22 @@ class AsmrCompanionPlugin(Star):
             resp_payload["assembly_warnings"] = assembly_warnings
         return json.dumps(resp_payload, ensure_ascii=False)
 
+    async def _authorize_job_access(
+        self, event: Any, job_id: str
+    ) -> tuple[Any | None, str | None]:
+        """Verify caller owns ``job_id`` or is admin whenever the job carries an ``owner_id``."""
+        await self.job_store.initialize()
+        job = await self.job_store.get_job(job_id)
+        if job is None:
+            return None, None
+        caller_owner_id, _ = _event_identity(event)
+        if job.owner_id and caller_owner_id != job.owner_id and not _safe_is_admin(event):
+            return (
+                None,
+                f"无权操作或查看任务 {job_id}：该任务归属其他用户，仅任务创建者或管理员可操作。",
+            )
+        return job, None
+
     @filter.llm_tool(name="asmr_job_status")
     async def asmr_job_status(
         self,
@@ -1321,7 +1392,9 @@ class AsmrCompanionPlugin(Star):
         await self.job_store.initialize()
         clean_id = str(job_id or "").strip()
         if clean_id:
-            job = await self.job_store.get_job(clean_id)
+            job, deny_err = await self._authorize_job_access(event, clean_id)
+            if deny_err:
+                return json.dumps({"ok": False, "error": deny_err}, ensure_ascii=False)
             if job is None:
                 return json.dumps(
                     {"ok": False, "error": f"未找到任务: {clean_id}"},
@@ -1411,6 +1484,12 @@ class AsmrCompanionPlugin(Star):
             return json.dumps({"ok": False, "error": "job_id 不能为空"}, ensure_ascii=False)
 
         _, session_umo = _event_identity(event)
+        _, deny_err = await self._authorize_job_access(event, clean_id)
+        if deny_err:
+            return json.dumps(
+                {"ok": False, "action": clean_action, "job_id": clean_id, "error": deny_err},
+                ensure_ascii=False,
+            )
         try:
             if clean_action == "cancel":
                 job = await self.job_runner.cancel_job(clean_id)
@@ -1526,8 +1605,8 @@ class AsmrCompanionPlugin(Star):
             pause_after_sec(number): 可选新句后停顿秒数（>= 0，常规建议 0.8–2.8 秒，不设硬上限），负数表示保持不变
             pan_start_deg(number): 可选新起始方位角（-90 到 +90），>=900 表示保持不变
             pan_end_deg(number): 可选新结束方位角（-90 到 +90），>=900 表示保持不变
-            distance_m(number): 可选新起始发声距离（0.05-1.50 米），负数表示保持不变
-            distance_end_m(number): 可选新结束发声距离（0.05-1.50 米），负数表示保持不变
+            distance_m(number): 可选新起始发声距离（0.05-1.50 米），<= 0 表示保持不变
+            distance_end_m(number): 可选新结束发声距离（0.05-1.50 米），<= 0 表示保持不变
             elevation_deg(number): 可选新仰角（-45 到 +45 度），>=900 表示保持不变
             emotion(string): 可选情绪标签覆盖，留空保持不变
             whisper_hint(string): 可选气声/耳语演绎提示覆盖，留空保持不变
@@ -1540,10 +1619,14 @@ class AsmrCompanionPlugin(Star):
             edits_json(string): 可选批量编辑 JSON 数组（一次改多句只触发 1 次重渲），每项含 segment_index 及上述任意字段
             auto_deliver(boolean): 重录完成后是否自动推送到聊天，默认 false（防反复精修刷屏；满意后可调 asmr_manage_job(action="deliver") 发送）
         """
-        _ = event
+        _, session_umo = _event_identity(event)
         clean_id = str(job_id or "").strip()
         if not clean_id:
             return json.dumps({"ok": False, "error": "job_id 不能为空"}, ensure_ascii=False)
+
+        _, deny_err = await self._authorize_job_access(event, clean_id)
+        if deny_err:
+            return json.dumps({"ok": False, "error": deny_err}, ensure_ascii=False)
 
         has_batch = isinstance(edits_json, (list, Mapping)) or bool(
             str(edits_json or "").strip()
@@ -1560,6 +1643,7 @@ class AsmrCompanionPlugin(Star):
                     clean_id,
                     parsed_edits,
                     auto_deliver=bool(auto_deliver),
+                    session_umo=session_umo,
                 )
                 primary_idx = modified_indices[0]
             else:
@@ -1590,8 +1674,8 @@ class AsmrCompanionPlugin(Star):
                     pause_after_sec=pause_val if pause_val >= 0.0 else None,
                     pan_start_deg=pan_s_val if abs(pan_s_val) < 900.0 else None,
                     pan_end_deg=pan_e_val if abs(pan_e_val) < 900.0 else None,
-                    distance_m=dist_val if dist_val >= 0.0 else None,
-                    distance_end_m=dist_e_val if dist_e_val >= 0.0 else None,
+                    distance_m=dist_val if dist_val > 0.0 else None,
+                    distance_end_m=dist_e_val if dist_e_val > 0.0 else None,
                     elevation_deg=elev_val if abs(elev_val) < 900.0 else None,
                     emotion=str(emotion).strip() if str(emotion or "").strip() else None,
                     whisper_hint=(
@@ -1612,6 +1696,7 @@ class AsmrCompanionPlugin(Star):
                     ),
                     force_new_take=bool(force_new_take),
                     auto_deliver=bool(auto_deliver),
+                    session_umo=session_umo,
                 )
                 modified_indices = [seg_idx]
                 primary_idx = seg_idx
@@ -1665,10 +1750,13 @@ class AsmrCompanionPlugin(Star):
             visual_theme(string): 可选程序化主题名（starlight_bokeh / rain_window / fireplace_glow / aurora_mist / minimal_clean）；仅当不走角色画图且未指定本地图时重绘程序化封面
             auto_deliver(boolean): 封面重封装完成后是否自动把新视频重新发送到当前聊天，默认 true
         """
-        _ = event
+        _, session_umo = _event_identity(event)
         clean_id = str(job_id or "").strip()
         if not clean_id:
             return json.dumps({"ok": False, "error": "job_id 不能为空"}, ensure_ascii=False)
+        _, deny_err = await self._authorize_job_access(event, clean_id)
+        if deny_err:
+            return json.dumps({"ok": False, "error": deny_err}, ensure_ascii=False)
         clean_custom_path = str(custom_cover_path or "").strip()
         clean_theme = str(visual_theme or "").strip()
         clean_prompt = str(custom_prompt or "").strip()
@@ -1699,6 +1787,7 @@ class AsmrCompanionPlugin(Star):
                 preferred_route=clean_route,
                 visual_theme=clean_theme,
                 auto_deliver=bool(auto_deliver),
+                session_umo=session_umo,
             )
             return json.dumps(
                 {

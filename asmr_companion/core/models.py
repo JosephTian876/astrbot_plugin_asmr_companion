@@ -1064,9 +1064,16 @@ class AsmrStoryboard:
                         else:
                             rel_end = pause_sec
                     else:
-                        # Anchored after_pause asset plays across this pause window
-                        rel_end = pause_sec
+                        # Single-shot after_pause without explicit duration_sec:
+                        # cap conservatively (matching soundscape playback without letting
+                        # an unbounded short click bypass dead-air validation).
+                        rel_end = rel_start + 4.0
             elif phase == "span_segments":
+                # In soundscape.py, repeat_pattern="once" plays only a single trigger at
+                # seg[start_idx].start_sec + offset_sec and does NOT repeat across every
+                # intermediate pause; only repeating patterns continuously cover spans.
+                if cue.repeat_pattern not in ("rhythmic", "organic_interval"):
+                    continue
                 start_idx = (
                     cue.anchor_segment_index
                     if cue.anchor_segment_index is not None
@@ -1080,11 +1087,30 @@ class AsmrStoryboard:
                 if not (start_idx <= seg_idx < end_idx):
                     continue
                 rel_start = 0.0
-                if (
-                    cue.repeat_pattern == "once"
-                    and cue.duration_sec is not None
-                ):
-                    rel_end = min(pause_sec, float(cue.duration_sec))
+                if cue.repeat_count is not None:
+                    # Finite repeat_count: estimate remaining total playback span reaching pause seg_idx.
+                    unit_dur = (
+                        float(cue.duration_sec)
+                        if cue.duration_sec is not None
+                        else min(float(cue.repeat_interval_sec), 3.0)
+                    )
+                    total_span = max(
+                        unit_dur,
+                        max(0, int(cue.repeat_count) - 1) * float(cue.repeat_interval_sec)
+                        + unit_dur,
+                    )
+                    elapsed_before_pause = (
+                        sum(
+                            float(self.segments[k].pause_after_sec)
+                            for k in range(start_idx, seg_idx)
+                        )
+                        + (seg_idx - start_idx + 1) * 2.0
+                        + max(0.0, float(cue.offset_sec))
+                    )
+                    rem_span = total_span - elapsed_before_pause
+                    if rem_span <= 0.0:
+                        continue
+                    rel_end = min(pause_sec, rem_span)
                 else:
                     rel_end = pause_sec
             elif phase == "before":

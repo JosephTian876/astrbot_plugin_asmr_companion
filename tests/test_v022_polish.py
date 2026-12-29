@@ -187,7 +187,8 @@ def test_foley_aware_median_pause_deduction_and_overlap_guard() -> None:
     eff = sb_pass.effective_inter_sentence_pauses()
     assert all(pytest.approx(2.0) == p for p in eff)
 
-    # 2. Anchored after_pause cue omitting duration_sec (common real-asset pattern) -> covers from offset_sec
+    # 2. Anchored after_pause cue omitting duration_sec (repeat_pattern="once") uses bounded 4.0s cap:
+    #    on 8.0s pause with offset=1.0 -> [1.0, 5.0] covered (4.0s) -> 4.0s dead air (<= 4.5s) -> PASSES!
     cues_no_dur = [
         FoleyCueSpec(
             asset_id="cc0_ear_cleaning_feather",
@@ -204,7 +205,29 @@ def test_foley_aware_median_pause_deduction_and_overlap_guard() -> None:
         segments=segs,
         foley_cues=cues_no_dur,
     )
-    assert all(pytest.approx(1.0) == p for p in sb_no_dur.effective_inter_sentence_pauses())
+    assert all(pytest.approx(4.0) == p for p in sb_no_dur.effective_inter_sentence_pauses())
+
+    # 2b. Single-shot after_pause without duration_sec CANNOT bypass a 20s dead silence!
+    segs_20 = [
+        AsmrSegment(index=i, text_spoken=f"超长静默测试第 {i + 1} 句。", pause_after_sec=20.0)
+        for i in range(7)
+    ]
+    with pytest.raises(ValueError):
+        AsmrStoryboard(
+            title="无时长单次音效不得穿透20秒死寂",
+            segments=segs_20,
+            foley_cues=[
+                FoleyCueSpec(
+                    asset_id="cc0_mouth_lip_pop",
+                    anchor_segment_index=i,
+                    anchor_phase="after_pause",
+                    offset_sec=0.0,
+                    duration_sec=None,
+                    repeat_pattern="once",
+                )
+                for i in range(6)
+            ],
+        )
 
     # 3. Overlapping cues CANNOT be double-counted! Two cues both on [0, 4.0] during a 12.0s pause ->
     #    merged coverage is 4.0s (not 8.0s), leaving 8.0s dead air (> 4.5s) -> MUST FAIL!
@@ -280,6 +303,42 @@ def test_foley_aware_median_pause_deduction_and_overlap_guard() -> None:
         ],
     )
     assert all(p == 0.0 for p in sb_span.effective_inter_sentence_pauses())
+
+    # 6. span_segments + repeat_pattern="once" plays ONLY once at seg[0] -> MUST NOT deduct all pauses!
+    with pytest.raises(ValueError):
+        AsmrStoryboard(
+            title="单次span_segments不得穿透死寂检验",
+            segments=segs_12,
+            foley_cues=[
+                FoleyCueSpec(
+                    asset_id="cc0_ear_brushing_soft",
+                    anchor_segment_index=0,
+                    span_end_segment_index=6,
+                    anchor_phase="span_segments",
+                    repeat_pattern="once",
+                    duration_sec=1.0,
+                )
+            ],
+        )
+
+    # 7. span_segments + finite repeat_count=2 (1s interval) cannot cover 6x12s pauses -> MUST FAIL!
+    with pytest.raises(ValueError):
+        AsmrStoryboard(
+            title="有限次数span_segments不得虚报全覆盖",
+            segments=segs_12,
+            foley_cues=[
+                FoleyCueSpec(
+                    asset_id="cc0_ear_brushing_soft",
+                    anchor_segment_index=0,
+                    span_end_segment_index=6,
+                    anchor_phase="span_segments",
+                    repeat_pattern="rhythmic",
+                    repeat_interval_sec=1.0,
+                    repeat_count=2,
+                    duration_sec=1.0,
+                )
+            ],
+        )
 
 
 # ------------------------------------------------------------------ 2. Rerecord V2 parity + batch + anti-spam
@@ -369,8 +428,8 @@ def test_rerecord_segment_v2_params_batch_edits_and_anti_spam_default(tmp_path: 
             # Only segment 1 changed voice_style/cues -> segments 0 & 2 reused from SHA-256 checkpoint!
             assert j_after.metrics["segments_reused"] == 2
             assert j_after.metrics["segments_synthesized"] == 1
-            # Anti-spam check: ZERO video/file media messages flooded to chat when auto_deliver=False!
-            assert not any(k in ("video", "file") for _, k, _ in ctx.sent)
+            # Anti-spam check: ZERO messages (neither media NOR plain-text spam) when auto_deliver=False!
+            assert ctx.sent == [], f"Quiet rerecord must not spam chat: {ctx.sent}"
 
             # Batch edits_json modifies segments 0 & 2 atomically in ONE render, with explicit auto_deliver=True!
             ctx.sent.clear()
@@ -717,3 +776,348 @@ def test_section_14_production_redlines_preserved(tmp_path: Path) -> None:
     assert v_def.audio_glow_bar_enabled is False
     assert "heartbeat_hug" in BUILTIN_PRESETS
     assert BUILTIN_PRESETS["heartbeat_hug"].soundscape.heartbeat > 0.0
+
+
+# ------------------------------------------------------------------ 6. Wave 3 Blind Review Root Fixes
+def _make_event_with_role(uid: str, *, is_admin: bool = False, umo: str | None = None) -> Any:
+    return type(
+        "RoleEvt",
+        (),
+        {
+            "unified_msg_origin": umo if umo is not None else f"onebot_qq:FriendMessage:{uid}",
+            "get_sender_id": lambda self: uid,
+            "is_admin": lambda self: is_admin,
+        },
+    )()
+
+
+def test_wave3_owner_auth_guard_across_job_tools(tmp_path: Path) -> None:
+    """P1-1: Non-admin user B cannot inspect, deliver, cancel, retry, rerecord, or regen cover on user A's job."""
+
+    async def _run() -> None:
+        tts_dir = tmp_path / "tts_auth"
+        tts_dir.mkdir(parents=True, exist_ok=True)
+        tts = _CountingTtsProvider(tts_dir)
+        ctx = _StubContext(tts_provider=tts)
+        ev_a = _make_event_with_role("user_A", is_admin=False)
+        ev_b = _make_event_with_role("user_B", is_admin=False)
+        ev_admin = _make_event_with_role("admin_1", is_admin=True)
+
+        plugin = plugin_main.AsmrCompanionPlugin(
+            context=ctx,
+            config={
+                "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
+                "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
+            },
+            data_dir=tmp_path / "data_auth",
+            web_port=0,
+            start_embedded_server=False,
+        )
+        await plugin.initialize()
+        try:
+            created = json.loads(
+                await plugin.asmr_create_video(
+                    ev_a,
+                    title="用户A私密作品",
+                    segments_json='[{"text_spoken":"仅限A收听。","pause_after_sec":0.2}]',
+                    auto_deliver=False,
+                )
+            )
+            assert created["ok"] is True
+            job_id = created["job_id"]
+            for _ in range(150):
+                j = await plugin.job_store.get_job(job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(job_id):
+                    break
+                await asyncio.sleep(0.05)
+
+            ctx.sent.clear()
+            # Non-admin user B MUST be denied on deliver / cancel / retry / rerecord / status / cover
+            for call_res in (
+                json.loads(await plugin.asmr_manage_job(ev_b, action="deliver", job_id=job_id, send_script_md=True)),
+                json.loads(await plugin.asmr_manage_job(ev_b, action="cancel", job_id=job_id)),
+                json.loads(await plugin.asmr_manage_job(ev_b, action="retry", job_id=job_id)),
+                json.loads(await plugin.asmr_rerecord_segment(ev_b, job_id=job_id, segment_index=0, text_spoken="篡改")),
+                json.loads(await plugin.asmr_job_status(ev_b, job_id=job_id)),
+                json.loads(await plugin.asmr_regenerate_cover(ev_b, job_id=job_id, visual_theme="minimal_clean")),
+            ):
+                assert call_res["ok"] is False
+                assert "无权" in call_res["error"]
+            assert ctx.sent == []
+
+            # Admin user CAN inspect & deliver
+            st_admin = json.loads(await plugin.asmr_job_status(ev_admin, job_id=job_id))
+            assert st_admin["ok"] is True
+            deliv_admin = json.loads(await plugin.asmr_manage_job(ev_admin, action="deliver", job_id=job_id, media_kind="m4a"))
+            assert deliv_admin["ok"] is True and deliv_admin["delivered"] is True
+        finally:
+            await plugin.terminate()
+
+    asyncio.run(_run())
+
+
+def test_wave3_retry_updates_and_persists_current_session_umo(tmp_path: Path) -> None:
+    """P1-2: WebUI job (empty session_umo) & cross-chat retry both persist & deliver to current chat."""
+
+    async def _run() -> None:
+        tts_dir = tmp_path / "tts_umo"
+        tts_dir.mkdir(parents=True, exist_ok=True)
+        tts = _CountingTtsProvider(tts_dir, fail_on_substring="会失败")
+        ctx = _StubContext(tts_provider=tts)
+        ev_chat = _make_event_with_role("u_webui", umo="onebot_qq:FriendMessage:u_webui")
+        ev_chat2 = _make_event_with_role("u_webui", umo="onebot_qq:GroupMessage:g_999")
+
+        plugin = plugin_main.AsmrCompanionPlugin(
+            context=ctx,
+            config={
+                "tts": {"tts_retry_attempts": 1, "tts_retry_backoff_sec": 0.5},
+                "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
+                "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
+            },
+            data_dir=tmp_path / "data_umo",
+            web_port=0,
+            start_embedded_server=False,
+        )
+        await plugin.initialize()
+        try:
+            # 1. Create a WebUI job with empty session_umo="" that fails
+            j_web = await plugin.job_runner.submit_storyboard(
+                {
+                    "title": "WebUI空UMO续跑直推",
+                    "segments": [{"text_spoken": "首次会失败。", "pause_after_sec": 0.1}],
+                },
+                owner_id="u_webui",
+                session_umo="",
+                auto_deliver=False,
+            )
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_web.job_id)
+                if j and j.status == "failed" and not plugin.job_runner.is_job_active(j_web.job_id):
+                    break
+                await asyncio.sleep(0.05)
+
+            # Retry from QQ chat with auto_deliver=True -> MUST persist session_umo & deliver to ev_chat!
+            tts.fail_on_substring = ""
+            ctx.sent.clear()
+            r_retry = json.loads(
+                await plugin.asmr_manage_job(ev_chat, action="retry", job_id=j_web.job_id, auto_deliver=True)
+            )
+            assert r_retry["ok"] is True, r_retry
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_web.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_web.job_id):
+                    break
+                await asyncio.sleep(0.05)
+
+            j_done = await plugin.job_store.get_job(j_web.job_id)
+            assert j_done is not None and j_done.session_umo == "onebot_qq:FriendMessage:u_webui"
+            assert any(umo == "onebot_qq:FriendMessage:u_webui" and kind == "file" for umo, kind, _ in ctx.sent)
+
+            # 2. Cross-chat retry: job originally created in FriendMessage fails -> retried in GroupMessage -> delivers to GroupMessage!
+            tts.fail_on_substring = "跨聊失败"
+            j_cross = await plugin.job_runner.submit_storyboard(
+                {
+                    "title": "跨聊天窗口续跑",
+                    "segments": [{"text_spoken": "跨聊失败句。", "pause_after_sec": 0.1}],
+                },
+                owner_id="u_webui",
+                session_umo="onebot_qq:FriendMessage:u_webui",
+                auto_deliver=False,
+            )
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_cross.job_id)
+                if j and j.status == "failed" and not plugin.job_runner.is_job_active(j_cross.job_id):
+                    break
+                await asyncio.sleep(0.05)
+
+            tts.fail_on_substring = ""
+            ctx.sent.clear()
+            r_cross = json.loads(
+                await plugin.asmr_manage_job(ev_chat2, action="retry", job_id=j_cross.job_id, auto_deliver=True)
+            )
+            assert r_cross["ok"] is True
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_cross.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_cross.job_id):
+                    break
+                await asyncio.sleep(0.05)
+            j_c_done = await plugin.job_store.get_job(j_cross.job_id)
+            assert j_c_done is not None and j_c_done.session_umo == "onebot_qq:GroupMessage:g_999"
+            assert any(umo == "onebot_qq:GroupMessage:g_999" and kind == "file" for umo, kind, _ in ctx.sent)
+        finally:
+            await plugin.terminate()
+
+    asyncio.run(_run())
+
+
+def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp_path: Path) -> None:
+    """P1-3 & P1-5 & P2: Indexed act checkpointing, completeness fail-safe, pause clamping,
+    pending rerecord guard, batch delivery_cues JSON string, distance_m=0 sentinel, salvage & acts remap."""
+
+    # P2-3: Truncated JSON salvage locates "segments" instead of leading "notes" array
+    tricky_trunc = '{"notes":["alpha","beta"],"segments":[{"text_spoken":"真正台词一","pause_after_sec":1.0},{"text_spoken":"被截断...'
+    salv_main = plugin_main._salvage_truncated_segments_json(tricky_trunc)
+    assert len(salv_main) == 1 and salv_main[0]["text_spoken"] == "真正台词一"
+    from asmr_companion.astrbot_host.job_runner import _salvage_truncated_json_array
+    salv_runner = _salvage_truncated_json_array(tricky_trunc)
+    assert len(salv_runner) == 1 and salv_runner[0]["text_spoken"] == "真正台词一"
+
+    # P2-2: _assemble_acts_payload remaps foley_cues cleanly when blank segments skipped & drops negative indices
+    acts_with_blank = [
+        {"segments": [{"text_spoken": "第一幕甲"}, {"text_spoken": "第一幕乙"}]},
+        {
+            "segments": [
+                {"text_spoken": "   "},  # local 0 skipped!
+                {"text_spoken": "第二幕有效甲"},  # local 1 -> global 2
+                {"text_spoken": "第二幕有效乙"},  # local 2 -> global 3
+            ],
+            "foley_cues": [
+                {"asset_id": "cc0_fabric_blanket_soft", "anchor_segment_index": 2, "anchor_phase": "during"},
+                {"asset_id": "cc0_fabric_blanket_soft", "anchor_segment_index": -1, "anchor_phase": "during"},
+            ],
+        },
+    ]
+    segs_m, cues_m, warns_m, _ = plugin_main._assemble_acts_payload(acts_with_blank)
+    assert len(segs_m) == 4
+    # Only the valid local=2 -> global=3 cue kept; negative -1 cue dropped (not shifted to global 1!)
+    assert len(cues_m) == 1
+    assert cues_m[0]["anchor_segment_index"] == 3
+    assert any("负数" in w for w in warns_m)
+
+    async def _run() -> None:
+        tts_dir = tmp_path / "tts_idx"
+        tts_dir.mkdir(parents=True, exist_ok=True)
+        tts = _CountingTtsProvider(tts_dir)
+
+        # 3-act job: Act 0 fails BOTH attempts; Act 1 succeeds (with slipped 12.0s pause!); Act 2 succeeds.
+        # Because Act 0 (critical opening) failed -> MUST fail with pending=True and persist acts {"1": ..., "2": ...}!
+        # On retry -> ONLY Act 0 is drafted, Acts 1 & 2 are NOT re-drafted, order is [Act0, Act1, Act2], and 12s pause clamped!
+        act0_retry_ok = json.dumps([{"text_spoken": "第一幕补齐台词。", "pause_after_sec": 1.0}], ensure_ascii=False)
+        act1_ok = json.dumps([{"text_spoken": "第二幕原始台词。", "pause_after_sec": 12.0}], ensure_ascii=False)
+        act2_ok = json.dumps([{"text_spoken": "第三幕收尾台词。", "pause_after_sec": 1.2}], ensure_ascii=False)
+
+        llm = _StubScriptLlmProvider([
+            RuntimeError("act0_fail_1"),
+            RuntimeError("act0_fail_2"),
+            act1_ok,
+            act2_ok,
+            act0_retry_ok,
+        ])
+        ctx = _StubContext(tts_provider=tts, llm_provider=llm)
+        ev = _make_event_with_role("u_idx")
+
+        plugin = plugin_main.AsmrCompanionPlugin(
+            context=ctx,
+            config={
+                "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
+                "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
+            },
+            data_dir=tmp_path / "data_idx",
+            web_port=0,
+            start_embedded_server=False,
+        )
+        await plugin.initialize()
+        try:
+            # P2-1: Mode A recovers spilled_kwargs from audio_layers_json!
+            r_create = json.loads(
+                await plugin.asmr_create_video(
+                    ev,
+                    theme="测试分幕断点与溢出参数",
+                    audio_layers_json='[{"asset_id":"cc0_rain_roof_cozy","volume_db":-12}],title:"溢出恢复标题",visual_theme:"fireplace_glow"',
+                    act_count=3,
+                    target_duration_min=9.0,
+                    auto_deliver=False,
+                )
+            )
+            assert r_create["ok"] is True, r_create
+            assert r_create["title"] == "溢出恢复标题"
+            jid = r_create["job_id"]
+
+            for _ in range(150):
+                j = await plugin.job_store.get_job(jid)
+                if j and j.status == "failed" and not plugin.job_runner.is_job_active(jid):
+                    break
+                await asyncio.sleep(0.05)
+
+            j_fail = await plugin.job_store.get_job(jid)
+            assert j_fail is not None and j_fail.status == "failed"
+            assert j_fail.storyboard.video.visual_theme == "fireplace_glow"
+            ds_fail = j_fail.storyboard.metadata["delegated_script"]
+            assert ds_fail["pending"] is True
+            assert sorted(ds_fail["completed_acts"].keys()) == ["1", "2"]
+
+            # P1-5a: rerecord_segments MUST reject delegated_script.pending job!
+            r_rr_pending = json.loads(
+                await plugin.asmr_rerecord_segment(ev, job_id=jid, segment_index=0, text_spoken="越界重录")
+            )
+            assert r_rr_pending["ok"] is False
+            assert "分幕编剧" in r_rr_pending["error"]
+
+            # Retry fills ONLY Act 0 (1 LLM call, NOT re-drafting Act 1/2!) and completes in [Act0, Act1, Act2] order!
+            prompts_before = len(llm.prompts)
+            r_retry = json.loads(await plugin.asmr_manage_job(ev, action="retry", job_id=jid, auto_deliver=False))
+            assert r_retry["ok"] is True, r_retry
+            for _ in range(150):
+                j = await plugin.job_store.get_job(jid)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(jid):
+                    break
+                await asyncio.sleep(0.05)
+
+            assert len(llm.prompts) == prompts_before + 1  # ONLY missing Act 0 drafted!
+            j_ok = await plugin.job_store.get_job(jid)
+            assert j_ok is not None and j_ok.status == "completed"
+            assert [s.text_spoken for s in j_ok.storyboard.segments] == [
+                "第一幕补齐台词。",
+                "第二幕原始台词。",
+                "第三幕收尾台词。",
+            ]
+            # Slipped 12.0s pause on Act 1 gently clamped to <= 3.5s & reported in job.metrics["script_warnings"]!
+            assert j_ok.storyboard.segments[1].pause_after_sec <= 3.5
+            assert j_ok.metrics.get("script_warnings")
+
+            # P1-5b: Batch edits_json with JSON array string delivery_cues parses cleanly
+            r_batch_cues = json.loads(
+                await plugin.asmr_rerecord_segment(
+                    ev,
+                    job_id=jid,
+                    edits_json=json.dumps([{"segment_index": 0, "delivery_cues": '["sigh", "soft"]'}]),
+                    auto_deliver=False,
+                )
+            )
+            assert r_batch_cues["ok"] is True, r_batch_cues
+            for _ in range(150):
+                j = await plugin.job_store.get_job(jid)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(jid):
+                    break
+                await asyncio.sleep(0.05)
+            j_cues = await plugin.job_store.get_job(jid)
+            assert j_cues is not None
+            assert j_cues.storyboard.segments[0].delivery_cues == ["sigh", "soft"]
+
+            # P1-5c: distance_m=0 / distance_end_m=0 keeps existing distances instead of raising ValueError
+            orig_dist = j_cues.storyboard.segments[0].distance_m
+            r_zero_dist = json.loads(
+                await plugin.asmr_rerecord_segment(
+                    ev,
+                    job_id=jid,
+                    segment_index=0,
+                    distance_m=0,
+                    distance_end_m=0,
+                    emotion="warm",
+                    auto_deliver=False,
+                )
+            )
+            assert r_zero_dist["ok"] is True, r_zero_dist
+            for _ in range(150):
+                j = await plugin.job_store.get_job(jid)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(jid):
+                    break
+                await asyncio.sleep(0.05)
+            j_dist = await plugin.job_store.get_job(jid)
+            assert j_dist is not None
+            assert j_dist.storyboard.segments[0].distance_m == pytest.approx(orig_dist)
+            assert j_dist.storyboard.segments[0].emotion == "warm"
+        finally:
+            await plugin.terminate()
+
+    asyncio.run(_run())

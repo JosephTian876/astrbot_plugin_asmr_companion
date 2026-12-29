@@ -88,7 +88,7 @@ Returns runtime health, FFmpeg/encoder availability, active TTS providers, queue
   "plugin": {
     "name": "astrbot_plugin_asmr_companion",
     "display_name": "陪伴ASMR",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "enabled": true
   },
   "runtime": {
@@ -324,7 +324,7 @@ Bridge-safe JSON endpoints for sandboxed AstrBot `PluginViewFrame` (`window.Astr
 ---
 
 ### 2.7 `POST /api/jobs/{id}/segments/{idx}/rerecord`
-Edits one segment's spoken text, subtitle lines, spatial trajectory (`pan_start_deg`, `pan_end_deg`, `distance_m`), pause, gain, TTS override, or forces a fresh vocal take (`force_new_take: true`) and re-renders while reusing SHA-256 checkpoints for all untouched segments.
+Edits one segment's spoken text, subtitle lines, V2 acoustic/spatial trajectory (`pan_start_deg`, `pan_end_deg`, `distance_m`, `distance_end_m`, `elevation_deg`, `voice_style`, `delivery_cues`), pause, gain, TTS override, or forces a fresh vocal take (`force_new_take: true`) and re-renders while reusing SHA-256 checkpoints for all untouched segments. (The LLM tool `asmr_rerecord_segment` also supports atomic multi-segment batch `edits_json` and defaults to `auto_deliver=false` quiet gallery updates to prevent chat spam.)
 
 **Request Body (all fields optional):**
 ```json
@@ -550,3 +550,16 @@ To guarantee zero drift between backend `_conf_schema.json`, `config_catalog.py`
    - `id="preset-<preset_id>"` and `data-preset-id="<preset_id>"` (`sleep_whisper`, `rainy_fireplace`, `heartbeat_hug`, `morning_soft`).
 4. Every top-level WebUI panel MUST carry:
    - `id="panel-<panel_key>"` and `data-panel-id="<panel_key>"` (`7` panels: `gallery`, `studio`, `spatial`, `assets`, `settings`, `linkage`, `presets`).
+
+---
+
+## 5. LLM FunctionTools Contract (v0.2.2 · 8 Tools)
+
+1. `asmr_list_sound_assets`: Semantic query over bundled CC0/tactile stems, custom KU100 uploads, and cached AI/Freesound assets.
+2. `asmr_generate_sound_cue`: Generates bespoke ambience/foley via pluggable T2A failover with SHA-256 cache.
+3. `asmr_create_video`: Supports 3 script modes — direct `segments_json` (with truncated-JSON salvage), multi-act `acts_json` (with act-local foley index remapping), or background delegated multi-act `theme` (+ `act_count`, indexed per-act checkpoints & resume), plus foley-aware pause validation.
+4. `asmr_job_status`: Inspects single job status/metrics (owner/admin guarded) or lists recent jobs for the current user.
+5. `asmr_manage_job`: Owner/admin guarded lifecycle tool supporting `cancel`, `retry` (resuming SHA-256 segment checkpoints or pending multi-act scripting with current-chat `session_umo` priority), and `deliver` (`mp4`/`m4a`/`wav`/`md` + optional `send_script_md`).
+6. `asmr_rerecord_segment`: Owner/admin guarded V2 single-segment or batch `edits_json` re-render reusing untouched SHA-256 checkpoints; defaults to `auto_deliver=false` quiet gallery updates (no chat media or plain-text spam).
+7. `asmr_regenerate_cover`: Owner/admin guarded zero-TTS/zero-DSP cover regeneration and video-only remux (`-c:a copy`).
+8. `asmr_list_presets`: Lists the 4 built-in acoustic presets, active TTS providers, and CEP v2.5 linkage status.
