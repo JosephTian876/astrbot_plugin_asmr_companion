@@ -106,12 +106,27 @@ def test_delivery_unlimited_155mb_video_fallback_modes_and_manual_cap(
 
         monkeypatch.setattr(job_runner_mod, "_stat_file_sync", _fake_stat)
 
-        sent_events: list[tuple[str, Any]] = []
+        sent_events: list[tuple[str, dict[str, Any]]] = []
         behavior = {"fail_video": False, "fail_file": False}
 
+        def _unpack_chain(chain: Any) -> tuple[str, dict[str, Any]]:
+            if isinstance(chain, dict):
+                return str(chain.get("type") or ""), dict(chain)
+            comps = getattr(chain, "chain", None)
+            if isinstance(comps, list) and comps:
+                comp = comps[0]
+                cname = type(comp).__name__.lower()
+                return cname, {
+                    "type": cname,
+                    "name": str(getattr(comp, "name", "") or ""),
+                    "text": str(getattr(comp, "text", "") or ""),
+                    "path": str(getattr(comp, "file", "") or ""),
+                }
+            return type(chain).__name__.lower(), {"type": type(chain).__name__.lower()}
+
         async def _sender(umo: str, chain: Any) -> bool:
-            kind = chain.get("type") if isinstance(chain, dict) else type(chain).__name__.lower()
-            sent_events.append((kind, chain))
+            kind, payload = _unpack_chain(chain)
+            sent_events.append((kind, payload))
             if kind == "video" and behavior["fail_video"]:
                 raise RuntimeError("Highway video timeout 504")
             if kind == "file" and behavior["fail_file"]:

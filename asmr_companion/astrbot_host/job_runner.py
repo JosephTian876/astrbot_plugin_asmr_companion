@@ -18,7 +18,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +185,37 @@ def _sanitize_filename(title: str, fallback: str = "asmr_companion") -> str:
     return (cleaned[:64] or fallback)
 
 
+def _salvage_truncated_json_array(raw_text: str) -> list[dict[str, Any]]:
+    """Recover complete JSON object items from a truncated segment array."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return []
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)(?:```|$)", text, re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
+
+    arr_pos = text.find("[")
+    if arr_pos == -1:
+        return []
+    decoder = json.JSONDecoder()
+    idx = arr_pos + 1
+    n = len(text)
+    recovered: list[dict[str, Any]] = []
+    while idx < n:
+        while idx < n and text[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= n or text[idx] == "]":
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict) and str(obj.get("text_spoken") or "").strip():
+            recovered.append(obj)
+        idx = end_idx
+    return recovered
+
+
 def _extract_json_array_or_object(raw_text: str) -> Any:
     text = str(raw_text or "").strip()
     if not text:
@@ -204,7 +235,143 @@ def _extract_json_array_or_object(raw_text: str) -> Any:
                 return json.loads(text[start : end + 1])
             except json.JSONDecodeError:
                 continue
+    salvaged = _salvage_truncated_json_array(text)
+    if salvaged:
+        return salvaged
     return None
+
+
+def _plan_acts_for_duration(
+    target_duration_min: float,
+    act_count: int = 0,
+) -> list[tuple[str, int]]:
+    """Plan balanced multi-act segment budgets for long-form ASMR scripting."""
+    eff_dur = max(1.0, float(target_duration_min))
+    # ~5.6 spoken lines/min (~10.7s/line including natural 1.2-2.0s pauses)
+    est_total = max(6, int(round(eff_dur * 5.6)))
+    if act_count and int(act_count) > 0:
+        n_acts = max(1, min(12, int(act_count)))
+    else:
+        # Keep each act around 16-24 lines so LLM JSON output never truncates
+        if est_total <= 22:
+            n_acts = 1
+        else:
+            n_acts = max(2, min(12, int(round(est_total / 20.0))))
+
+    base_per_act = max(3, est_total // n_acts)
+    remainder = max(0, est_total - base_per_act * n_acts)
+
+    arc_templates = (
+        "入耳轻唤与温柔安抚",
+        "呼吸同步与放松沉静",
+        "贴耳沉浸核心陪伴",
+        "轻柔延展与情绪升温",
+        "语速渐缓与深眠引导",
+        "耳畔轻声晚安收尾",
+    )
+    plans: list[tuple[str, int]] = []
+    for i in range(n_acts):
+        seg_n = base_per_act + (1 if i < remainder else 0)
+        if n_acts == 1:
+            label = "完整贴耳陪伴篇"
+        elif i == 0:
+            label = f"第 1 幕 · {arc_templates[0]}"
+        elif i == n_acts - 1:
+            label = f"第 {i + 1} 幕 · {arc_templates[-1]}"
+        else:
+            mid_idx = 1 + ((i - 1) % (len(arc_templates) - 2))
+            label = f"第 {i + 1} 幕 · {arc_templates[mid_idx]}"
+        plans.append((label, seg_n))
+    return plans
+
+
+def _apply_segment_patch(old: AsmrSegment, patch: Mapping[str, Any]) -> AsmrSegment:
+    """Apply an explicit partial edit mapping onto an existing AsmrSegment."""
+    text_spoken = patch.get("text_spoken")
+    text_subtitle_primary = patch.get("text_subtitle_primary")
+    text_subtitle_secondary = patch.get("text_subtitle_secondary")
+    pause_after_sec = patch.get("pause_after_sec")
+    pan_start_deg = patch.get("pan_start_deg")
+    pan_end_deg = patch.get("pan_end_deg")
+    distance_m = patch.get("distance_m")
+    has_distance_end = "distance_end_m" in patch
+    distance_end_m = patch.get("distance_end_m")
+    elevation_deg = patch.get("elevation_deg")
+    emotion = patch.get("emotion")
+    whisper_hint = patch.get("whisper_hint")
+    voice_style = patch.get("voice_style")
+    delivery_cues = patch.get("delivery_cues")
+    voice_gain_db = patch.get("voice_gain_db")
+    tts_provider_override = patch.get("tts_provider_override")
+    voice_override = patch.get("voice_override")
+    force_new_take = bool(patch.get("force_new_take", False))
+
+    new_spoken = old.text_spoken if text_spoken is None else str(text_spoken)
+    if text_subtitle_primary is not None:
+        new_sub_primary = str(text_subtitle_primary)
+    elif text_spoken is not None and old.text_subtitle_primary == old.text_spoken:
+        new_sub_primary = new_spoken
+    else:
+        new_sub_primary = old.text_subtitle_primary
+
+    if has_distance_end:
+        new_dist_end = None if distance_end_m in (None, "") else float(distance_end_m)
+    else:
+        new_dist_end = old.distance_end_m
+
+    if delivery_cues is None:
+        new_cues: list[str] = list(old.delivery_cues)
+    elif isinstance(delivery_cues, str):
+        stripped = delivery_cues.strip()
+        if stripped.lower() in ("none", "clear", "[]"):
+            new_cues = []
+        else:
+            new_cues = [
+                c.strip() for c in stripped.replace("，", ",").split(",") if c.strip()
+            ]
+    else:
+        new_cues = list(delivery_cues)
+
+    return AsmrSegment(
+        index=old.index,
+        text_spoken=new_spoken,
+        text_subtitle_primary=new_sub_primary,
+        text_subtitle_secondary=(
+            old.text_subtitle_secondary
+            if text_subtitle_secondary is None
+            else str(text_subtitle_secondary)
+        ),
+        pause_after_sec=(
+            old.pause_after_sec if pause_after_sec is None else float(pause_after_sec)
+        ),
+        pan_start_deg=(
+            old.pan_start_deg if pan_start_deg is None else float(pan_start_deg)
+        ),
+        pan_end_deg=(
+            old.pan_end_deg if pan_end_deg is None else float(pan_end_deg)
+        ),
+        distance_m=old.distance_m if distance_m is None else float(distance_m),
+        distance_end_m=new_dist_end,
+        elevation_deg=(
+            old.elevation_deg if elevation_deg is None else float(elevation_deg)
+        ),
+        emotion=old.emotion if emotion is None else str(emotion),
+        whisper_hint=old.whisper_hint if whisper_hint is None else str(whisper_hint),
+        voice_style=old.voice_style if voice_style is None else str(voice_style),
+        delivery_cues=new_cues,
+        voice_gain_db=(
+            old.voice_gain_db if voice_gain_db is None else float(voice_gain_db)
+        ),
+        tts_provider_override=(
+            old.tts_provider_override
+            if tts_provider_override is None
+            else str(tts_provider_override)
+        ),
+        voice_override=(
+            old.voice_override if voice_override is None else str(voice_override)
+        ),
+        take_revision=old.take_revision + (1 if force_new_take else 0),
+    )
 
 
 def _build_astrbot_video_chain(video_path: str) -> Any:
@@ -621,6 +788,388 @@ class AsmrJobRunner:
             logger.debug(f"[陪伴ASMR] LLM 快速编剧回退预设模板: {type(exc).__name__}")
             return []
 
+    async def _draft_multi_act_segments_via_llm(
+        self,
+        *,
+        job_id: str,
+        theme: str,
+        preset_name: str,
+        language_pair: str,
+        target_duration_min: float,
+        default_distance_m: float,
+        act_count: int = 0,
+        completed_acts: list[list[dict[str, Any]]] | None = None,
+        cancel_event: asyncio.Event | None = None,
+        on_act_progress: Callable[[int, int, int, str], Awaitable[None]] | None = None,
+        on_act_saved: Callable[[list[list[dict[str, Any]]], list[str]], Awaitable[None]] | None = None,
+    ) -> tuple[list[AsmrSegment], list[list[dict[str, Any]]], list[str]]:
+        """Draft a long-form ASMR script across bounded acts with per-act retry,
+        continuity handoff, and truncated-JSON salvage."""
+        if self.llm_scripter is None:
+            return [], [], ["未配置分镜编剧 LLM"]
+
+        plans = _plan_acts_for_duration(target_duration_min, act_count=act_count)
+        total_acts = len(plans)
+        acts_store: list[list[dict[str, Any]]] = [
+            list(a) for a in (completed_acts or ()) if isinstance(a, list) and a
+        ]
+        assembled: list[AsmrSegment] = []
+        for saved_act in acts_store:
+            for item in saved_act:
+                try:
+                    assembled.append(
+                        AsmrSegment.from_dict(dict(item), default_index=len(assembled))
+                    )
+                except ValueError:
+                    continue
+
+        warnings: list[str] = []
+        system_prompt = (
+            "你是一位细腻的 3D ASMR 分镜编剧。仅输出合法 JSON 数组，严禁输出任何多余文字。"
+            "每个元素字段：text_spoken（35-70字自然贴耳台词，可用半角[...]写语气/呼吸，禁用圆括号）、"
+            "text_subtitle_secondary（双语译文；同语言时可留空）、"
+            "pause_after_sec（常规 0.8-1.8，深眠收尾 1.8-2.8，绝不拉长停顿凑时长）、"
+            "pan_start_deg（-80..80，单侧 ±60..±80 连续驻留 1-3 句再慢滑）、pan_end_deg、"
+            "distance_m（0.12-0.24）、distance_end_m、elevation_deg（-20..20）、"
+            "voice_style（全程保持一致如 whisper）、delivery_cues（如 [\"soft\",\"exhale\"]）。"
+            "text_subtitle_primary 与 text_spoken 相同时请省略以省 token。"
+        )
+
+        start_act_idx = len(acts_store)
+        for act_idx in range(start_act_idx, total_acts):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Multi-act scripting cancelled")
+
+            act_label, seg_budget = plans[act_idx]
+            if on_act_progress is not None:
+                await on_act_progress(act_idx + 1, total_acts, len(assembled), act_label)
+
+            continuity_hint = ""
+            if assembled:
+                tail = assembled[-2:]
+                tail_lines = " / ".join(s.text_spoken[:42] for s in tail)
+                last_seg = tail[-1]
+                continuity_hint = (
+                    f"上一幕收尾台词：「{tail_lines}」；"
+                    f"上一幕结束耳位 pan={last_seg.pan_end_deg:.0f}°, "
+                    f"distance={last_seg.distance_end_m or last_seg.distance_m:.2f}m，"
+                    f"voice_style={last_seg.voice_style}，请自然衔接。"
+                )
+
+            user_prompt = (
+                f"主题与导演要求：「{theme}」；氛围预设：「{preset_name}」；"
+                f"语言搭配：{language_pair}；目标全片时长约 {target_duration_min:.1f} 分钟。\n"
+                f"当前编写【{act_label}】（共 {total_acts} 幕），"
+                f"请输出 {seg_budget} 句连续分镜（默认距离约 {default_distance_m:.2f}m）。"
+                f"{continuity_hint}"
+            )
+
+            act_segments: list[AsmrSegment] = []
+            last_err = ""
+            for attempt in range(2):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError("Multi-act scripting cancelled")
+                try:
+                    raw = await asyncio.wait_for(
+                        self.llm_scripter(system_prompt, user_prompt),
+                        timeout=60.0,
+                    )
+                    parsed = _extract_json_array_or_object(raw)
+                    if isinstance(parsed, Mapping) and isinstance(parsed.get("segments"), list):
+                        parsed = parsed["segments"]
+                    if isinstance(parsed, list):
+                        for item in parsed:
+                            if not isinstance(item, Mapping):
+                                continue
+                            try:
+                                seg = AsmrSegment.from_dict(
+                                    dict(item),
+                                    default_index=len(assembled) + len(act_segments),
+                                )
+                                act_segments.append(seg)
+                            except ValueError:
+                                continue
+                    if act_segments:
+                        break
+                    last_err = "返回内容未包含有效分镜数组"
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__}: {exc}"
+                if attempt == 0:
+                    logger.debug(
+                        f"[陪伴ASMR] 任务 {job_id} {act_label} 第 1 次编剧失败 ({last_err})，自动重试"
+                    )
+
+            if act_segments:
+                acts_store.append([s.to_dict() for s in act_segments])
+                assembled.extend(act_segments)
+                if on_act_saved is not None:
+                    await on_act_saved(acts_store, warnings)
+            else:
+                warnings.append(f"{act_label} 编剧跳过（{last_err or '空输出'}）")
+                logger.warning(
+                    f"[陪伴ASMR] 任务 {job_id} {act_label} 重试后仍为空，已容错继续组装其余幕"
+                )
+
+        # Re-index cleanly 0..N-1
+        for idx, seg in enumerate(assembled):
+            seg.index = idx
+        return assembled, acts_store, warnings
+
+    async def submit_delegated_script_job(
+        self,
+        *,
+        theme: str,
+        title: str = "",
+        preset_id: str = "sleep_whisper",
+        language_pair: str = "ja-zh",
+        target_duration_min: float = 12.0,
+        act_count: int = 0,
+        visual_theme: str = "",
+        audio_layers: list[Any] | None = None,
+        foley_cues: list[Any] | None = None,
+        mix_mode: str = "",
+        room_preset: str = "",
+        allow_long_pauses: bool = False,
+        owner_id: str = "",
+        session_umo: str = "",
+        auto_deliver: bool | None = None,
+        job_id: str | None = None,
+        _pre_reserved: bool = False,
+    ) -> AsmrJob:
+        """Create a background multi-act delegated scripting + rendering job immediately (<100ms)."""
+        cfg = self.config_manager.get_config()
+        if not bool(cfg.get("general", {}).get("enabled", True)):
+            raise PluginDisabledError("陪伴ASMR 工坊当前已在配置中暂停，请先开启总开关。")
+        if self._shutdown:
+            raise RuntimeError("ASMR job runner is shutting down")
+        clean_theme = str(theme or "").strip()
+        if not clean_theme:
+            raise ValueError("分幕编剧模式必须提供 theme（主题/导演大纲）")
+        if self.llm_scripter is None:
+            raise RuntimeError("当前未连接可用的剧本 LLM 通道，请直接传入 segments_json 或 acts_json。")
+
+        eff_dur = float(target_duration_min)
+        if eff_dur != eff_dur or eff_dur <= 0.0:
+            raise ValueError(f"target_duration_min 必须为大于 0 的有限数值，收到 {target_duration_min!r}")
+
+        own_reservation = False
+        if job_id and not _pre_reserved:
+            if self.is_job_active(job_id):
+                raise JobConflictError(f"任务 {job_id} 正在执行中，请先等待或取消。")
+            self._reserved_job_ids.add(job_id)
+            own_reservation = True
+
+        try:
+            await self.job_store.initialize()
+            eff_preset_id = str(preset_id or "sleep_whisper").strip() or "sleep_whisper"
+            base_preset = get_preset(
+                "sleep_whisper" if eff_preset_id == "custom" else eff_preset_id
+            )
+            eff_lang = str(language_pair or "ja-zh").strip() or "ja-zh"
+            clean_title = str(title or "").strip() or f"{base_preset.name_zh} · {clean_theme[:20]}"
+
+            overrides: dict[str, Any] = {}
+            if visual_theme and str(visual_theme).strip():
+                overrides["video"] = {"visual_theme": str(visual_theme).strip()}
+            sc_ov: dict[str, Any] = {}
+            if mix_mode and str(mix_mode).strip():
+                sc_ov["mix_mode"] = str(mix_mode).strip()
+            if room_preset and str(room_preset).strip():
+                sc_ov["room_preset"] = str(room_preset).strip()
+            if sc_ov:
+                overrides["soundscape"] = sc_ov
+
+            binaural, soundscape, subtitle_style, video = build_configs_from_plugin_and_preset(
+                cfg,
+                preset_id=eff_preset_id,
+                overrides=overrides,
+            )
+
+            role_name = ""
+            if self.cep_bridge is not None and self.cep_bridge.is_connected:
+                try:
+                    role_info = await self.cep_bridge.get_active_role_identity(user_id=owner_id)
+                    role_name = str(role_info.get("display_name") or "").strip()
+                except Exception:
+                    role_name = ""
+
+            if auto_deliver is None:
+                auto_deliver = bool(cfg.get("video_delivery", {}).get("auto_deliver_chat", True))
+
+            plans = _plan_acts_for_duration(eff_dur, act_count=act_count)
+            existing = await self.job_store.get_job(job_id) if job_id else None
+            prior_acts: list[list[dict[str, Any]]] = []
+            if existing is not None and isinstance(existing.storyboard.metadata, Mapping):
+                ds_prev = existing.storyboard.metadata.get("delegated_script")
+                if isinstance(ds_prev, Mapping) and isinstance(ds_prev.get("completed_acts"), list):
+                    prior_acts = [
+                        list(a) for a in ds_prev["completed_acts"] if isinstance(a, list) and a
+                    ]
+
+            placeholder_sb = AsmrStoryboard(
+                title=clean_title,
+                subtitle=base_preset.tagline_zh,
+                preset_id=eff_preset_id,
+                language_pair=eff_lang,
+                role_name=role_name,
+                target_duration_min=eff_dur,
+                segments=[
+                    AsmrSegment(index=0, text_spoken="（后台分幕编剧中……）", pause_after_sec=1.0)
+                ],
+                binaural=binaural,
+                soundscape=soundscape,
+                subtitle_style=subtitle_style,
+                video=video,
+                audio_layers=list(audio_layers or ()),
+                foley_cues=list(foley_cues or ()),
+                allow_long_pauses=bool(allow_long_pauses),
+                metadata={
+                    "delegated_script": {
+                        "pending": True,
+                        "theme": clean_theme,
+                        "act_count": len(plans),
+                        "requested_act_count": int(act_count or 0),
+                        "completed_acts": prior_acts,
+                    }
+                },
+                enforce_pacing=False,
+            )
+
+            init_prog = RenderProgress(
+                job_id=job_id or "",
+                stage="scripting",
+                progress_percent=2.0,
+                current_segment=0,
+                total_segments=sum(n for _, n in plans),
+                message=f"已加入后台分幕编剧队列（计划 {len(plans)} 幕）",
+                updated_at=time.time(),
+            )
+
+            if existing is not None:
+                job = existing
+                job.storyboard = placeholder_sb
+                job.status = "scripting"
+                job.error = ""
+                init_prog.job_id = job.job_id
+                job.progress = init_prog
+                if session_umo and not job.session_umo:
+                    job.session_umo = str(session_umo).strip()
+                await self.job_store.update_job_storyboard(job.job_id, placeholder_sb)
+                await self.job_store.update_job_progress(job.job_id, init_prog, status="scripting")
+            else:
+                job = AsmrJob(
+                    job_id=job_id or "",
+                    storyboard=placeholder_sb,
+                    status="scripting",
+                    owner_id=str(owner_id or "").strip(),
+                    session_umo=str(session_umo or "").strip(),
+                )
+                init_prog.job_id = job.job_id
+                job.progress = init_prog
+                await self.job_store.create_job(job)
+
+            cancel_event = asyncio.Event()
+            self._cancel_events[job.job_id] = cancel_event
+            self._publish_sse(job.job_id, "progress", init_prog.to_dict())
+
+            task = asyncio.create_task(
+                self._execute_delegated_script_job(
+                    job.job_id,
+                    placeholder_sb,
+                    theme=clean_theme,
+                    preset_name=base_preset.name_zh,
+                    default_distance_m=base_preset.default_distance_m,
+                    act_count=int(act_count or 0),
+                    completed_acts=prior_acts,
+                    owner_id=job.owner_id,
+                    session_umo=job.session_umo,
+                    auto_deliver=bool(auto_deliver),
+                    cancel_event=cancel_event,
+                ),
+                name=f"asmr_script_{job.job_id}",
+            )
+            self._tasks[job.job_id] = task
+            task.add_done_callback(
+                lambda t, jid=job.job_id, cev=cancel_event: self._cleanup_task_ref(jid, t, cev)
+            )
+            return job
+        finally:
+            if own_reservation and job_id:
+                self._reserved_job_ids.discard(job_id)
+
+    async def rerecord_segments(
+        self,
+        job_id: str,
+        edits: Sequence[Mapping[str, Any]],
+        *,
+        auto_deliver: bool = False,
+    ) -> tuple[AsmrJob, list[int]]:
+        """Atomically edit one or more segments and enqueue a single checkpoint-reusing re-render."""
+        clean_id = str(job_id or "").strip()
+        if not clean_id:
+            raise ValueError("job_id 不能为空")
+        if not edits:
+            raise ValueError("edits 不能为空，至少需要修改 1 条分镜")
+        if self.is_job_active(clean_id):
+            raise JobConflictError(f"任务 {clean_id} 正在渲染中，无法同时重录分镜。")
+        self._reserved_job_ids.add(clean_id)
+        try:
+            await self.job_store.initialize()
+            job = await self.job_store.get_job(clean_id)
+            if job is None:
+                raise JobNotFoundError(f"任务不存在: {clean_id}")
+
+            sb = job.storyboard
+            new_segments = list(sb.segments)
+            modified_indices: list[int] = []
+
+            for edit_item in edits:
+                if not isinstance(edit_item, Mapping):
+                    raise ValueError("edits 中每一项必须为 JSON 对象")
+                raw_idx = edit_item.get("segment_index")
+                if raw_idx is None or isinstance(raw_idx, bool):
+                    raise ValueError("每条编辑记录必须提供整数 segment_index")
+                seg_idx = int(raw_idx)
+                if seg_idx < 0 or seg_idx >= len(new_segments):
+                    raise IndexError(
+                        f"分镜索引 {seg_idx} 越界（有效范围 0..{len(new_segments) - 1}）"
+                    )
+                new_segments[seg_idx] = _apply_segment_patch(new_segments[seg_idx], edit_item)
+                if seg_idx not in modified_indices:
+                    modified_indices.append(seg_idx)
+
+            updated_sb = AsmrStoryboard(
+                title=sb.title,
+                subtitle=sb.subtitle,
+                preset_id=sb.preset_id,
+                language_pair=sb.language_pair,
+                role_name=sb.role_name,
+                target_duration_min=sb.target_duration_min,
+                segments=new_segments,
+                binaural=sb.binaural,
+                soundscape=sb.soundscape,
+                subtitle_style=sb.subtitle_style,
+                video=sb.video,
+                audio_layers=list(sb.audio_layers),
+                foley_cues=list(sb.foley_cues),
+                allow_long_pauses=sb.allow_long_pauses,
+                metadata=dict(sb.metadata),
+                enforce_pacing=False,
+            )
+            submitted = await self.submit_storyboard(
+                updated_sb,
+                owner_id=job.owner_id,
+                session_umo=job.session_umo,
+                auto_deliver=bool(auto_deliver),
+                job_id=job.job_id,
+                _pre_reserved=True,
+            )
+            return submitted, sorted(modified_indices)
+        finally:
+            self._reserved_job_ids.discard(clean_id)
+
     async def rerecord_segment(
         self,
         job_id: str,
@@ -646,112 +1195,98 @@ class AsmrJobRunner:
         auto_deliver: bool = False,
     ) -> AsmrJob:
         """Edit one segment and enqueue a checkpoint-reusing re-render."""
-        # Synchronously reserve job_id BEFORE any await to block concurrent rerecord/delete races
-        if self.is_job_active(job_id):
-            raise JobConflictError(f"任务 {job_id} 正在渲染中，无法同时重录分镜。")
-        self._reserved_job_ids.add(job_id)
+        patch: dict[str, Any] = {
+            "segment_index": int(segment_index),
+            "text_spoken": text_spoken,
+            "text_subtitle_primary": text_subtitle_primary,
+            "text_subtitle_secondary": text_subtitle_secondary,
+            "pause_after_sec": pause_after_sec,
+            "pan_start_deg": pan_start_deg,
+            "pan_end_deg": pan_end_deg,
+            "distance_m": distance_m,
+            "elevation_deg": elevation_deg,
+            "emotion": emotion,
+            "whisper_hint": whisper_hint,
+            "voice_style": voice_style,
+            "delivery_cues": delivery_cues,
+            "voice_gain_db": voice_gain_db,
+            "tts_provider_override": tts_provider_override,
+            "voice_override": voice_override,
+            "force_new_take": bool(force_new_take),
+        }
+        if distance_end_m is not None:
+            patch["distance_end_m"] = distance_end_m
+        job, _ = await self.rerecord_segments(
+            job_id,
+            [patch],
+            auto_deliver=auto_deliver,
+        )
+        return job
+
+    async def retry_job(
+        self,
+        job_id: str,
+        *,
+        auto_deliver: bool | None = None,
+        session_umo: str = "",
+    ) -> AsmrJob:
+        """Resume a failed or cancelled job reusing all SHA-256 segment checkpoints."""
+        cfg = self.config_manager.get_config()
+        if not bool(cfg.get("general", {}).get("enabled", True)):
+            raise PluginDisabledError("陪伴ASMR 工坊当前已在配置中暂停，请先开启总开关。")
+        if self._shutdown:
+            raise RuntimeError("ASMR job runner is shutting down")
+        clean_id = str(job_id or "").strip()
+        if not clean_id:
+            raise ValueError("job_id 不能为空")
+        if self.is_job_active(clean_id):
+            raise JobConflictError(f"任务 {clean_id} 正在执行中，无需重复续跑。")
+
+        self._reserved_job_ids.add(clean_id)
         try:
             await self.job_store.initialize()
-            job = await self.job_store.get_job(job_id)
+            job = await self.job_store.get_job(clean_id)
             if job is None:
-                raise JobNotFoundError(f"任务不存在: {job_id}")
-
-            sb = job.storyboard
-            if segment_index < 0 or segment_index >= len(sb.segments):
-                raise IndexError(
-                    f"分镜索引 {segment_index} 越界（有效范围 0..{len(sb.segments) - 1}）"
+                raise JobNotFoundError(f"任务不存在: {clean_id}")
+            if job.status == "completed":
+                raise JobConflictError(
+                    f"任务 {clean_id} 已渲染完成；如需重发成品请使用 deliver，如需修改单句请使用 asmr_rerecord_segment。"
                 )
 
-            old = sb.segments[segment_index]
-            new_spoken = old.text_spoken if text_spoken is None else str(text_spoken)
-            if text_subtitle_primary is not None:
-                new_sub_primary = str(text_subtitle_primary)
-            elif text_spoken is not None and old.text_subtitle_primary == old.text_spoken:
-                new_sub_primary = new_spoken
-            else:
-                new_sub_primary = old.text_subtitle_primary
+            eff_umo = str(job.session_umo or session_umo or "").strip()
+            meta = job.storyboard.metadata if isinstance(job.storyboard.metadata, Mapping) else {}
+            ds_meta = meta.get("delegated_script")
+            if isinstance(ds_meta, Mapping) and ds_meta.get("pending"):
+                return await self.submit_delegated_script_job(
+                    theme=str(ds_meta.get("theme") or job.title),
+                    title=job.title,
+                    preset_id=job.storyboard.preset_id,
+                    language_pair=job.storyboard.language_pair,
+                    target_duration_min=job.storyboard.target_duration_min,
+                    act_count=int(ds_meta.get("requested_act_count") or 0),
+                    visual_theme=job.storyboard.video.visual_theme,
+                    audio_layers=list(job.storyboard.audio_layers),
+                    foley_cues=list(job.storyboard.foley_cues),
+                    mix_mode=job.storyboard.soundscape.mix_mode,
+                    room_preset=job.storyboard.soundscape.room_preset,
+                    allow_long_pauses=job.storyboard.allow_long_pauses,
+                    owner_id=job.owner_id,
+                    session_umo=eff_umo,
+                    auto_deliver=auto_deliver,
+                    job_id=job.job_id,
+                    _pre_reserved=True,
+                )
 
-            updated_seg = AsmrSegment(
-                index=old.index,
-                text_spoken=new_spoken,
-                text_subtitle_primary=new_sub_primary,
-                text_subtitle_secondary=(
-                    old.text_subtitle_secondary
-                    if text_subtitle_secondary is None
-                    else str(text_subtitle_secondary)
-                ),
-                pause_after_sec=(
-                    old.pause_after_sec if pause_after_sec is None else float(pause_after_sec)
-                ),
-                pan_start_deg=(
-                    old.pan_start_deg if pan_start_deg is None else float(pan_start_deg)
-                ),
-                pan_end_deg=(
-                    old.pan_end_deg if pan_end_deg is None else float(pan_end_deg)
-                ),
-                distance_m=old.distance_m if distance_m is None else float(distance_m),
-                distance_end_m=(
-                    old.distance_end_m
-                    if distance_end_m is None
-                    else float(distance_end_m)
-                ),
-                elevation_deg=(
-                    old.elevation_deg
-                    if elevation_deg is None
-                    else float(elevation_deg)
-                ),
-                emotion=old.emotion if emotion is None else str(emotion),
-                whisper_hint=old.whisper_hint if whisper_hint is None else str(whisper_hint),
-                voice_style=old.voice_style if voice_style is None else str(voice_style),
-                delivery_cues=(
-                    list(old.delivery_cues)
-                    if delivery_cues is None
-                    else list(delivery_cues)
-                ),
-                voice_gain_db=(
-                    old.voice_gain_db if voice_gain_db is None else float(voice_gain_db)
-                ),
-                tts_provider_override=(
-                    old.tts_provider_override
-                    if tts_provider_override is None
-                    else str(tts_provider_override)
-                ),
-                voice_override=(
-                    old.voice_override if voice_override is None else str(voice_override)
-                ),
-                take_revision=old.take_revision + (1 if force_new_take else 0),
-            )
-
-            new_segments = list(sb.segments)
-            new_segments[segment_index] = updated_seg
-            updated_sb = AsmrStoryboard(
-                title=sb.title,
-                subtitle=sb.subtitle,
-                preset_id=sb.preset_id,
-                language_pair=sb.language_pair,
-                role_name=sb.role_name,
-                target_duration_min=sb.target_duration_min,
-                segments=new_segments,
-                binaural=sb.binaural,
-                soundscape=sb.soundscape,
-                subtitle_style=sb.subtitle_style,
-                video=sb.video,
-                audio_layers=list(sb.audio_layers),
-                foley_cues=list(sb.foley_cues),
-                allow_long_pauses=sb.allow_long_pauses,
-                metadata=dict(sb.metadata),
-                enforce_pacing=False,
-            )
             return await self.submit_storyboard(
-                updated_sb,
+                job.storyboard,
                 owner_id=job.owner_id,
-                session_umo=job.session_umo,
+                session_umo=eff_umo,
                 auto_deliver=auto_deliver,
                 job_id=job.job_id,
                 _pre_reserved=True,
             )
         finally:
-            self._reserved_job_ids.discard(job_id)
+            self._reserved_job_ids.discard(clean_id)
 
     async def regenerate_cover(
         self,
@@ -1262,6 +1797,225 @@ class AsmrJobRunner:
                     await self.cep_bridge.heartbeat_activity_lease(
                         lease_id, ttl_seconds=max(300.0, self._lease_heartbeat_sec * 3.0)
                     )
+
+    async def _execute_delegated_script_job(
+        self,
+        job_id: str,
+        placeholder_sb: AsmrStoryboard,
+        *,
+        theme: str,
+        preset_name: str,
+        default_distance_m: float,
+        act_count: int,
+        completed_acts: list[list[dict[str, Any]]],
+        owner_id: str,
+        session_umo: str,
+        auto_deliver: bool,
+        cancel_event: asyncio.Event,
+    ) -> None:
+        """Run multi-act background scripting and then hand off seamlessly to _execute_job."""
+        slot_acquired = False
+        terminal_sse: tuple[str, dict[str, Any]] | None = None
+        handed_off = False
+        try:
+            await self._acquire_slot(job_id, cancel_event)
+            slot_acquired = True
+
+            async def _on_act(
+                act_num: int, total_acts: int, drafted_so_far: int, label: str
+            ) -> None:
+                pct = min(14.0, 2.0 + (12.0 * (act_num - 1) / max(1, total_acts)))
+                prog = RenderProgress(
+                    job_id=job_id,
+                    stage="scripting",
+                    progress_percent=round(pct, 1),
+                    current_segment=drafted_so_far,
+                    total_segments=max(drafted_so_far, 1),
+                    message=f"正在分幕编剧：{label}（{act_num}/{total_acts}）",
+                    updated_at=time.time(),
+                )
+                await self.job_store.update_job_progress(job_id, prog, status="scripting")
+                self._publish_sse(job_id, "progress", prog.to_dict())
+
+            async def _on_act_saved(
+                saved_acts: list[list[dict[str, Any]]], cur_warnings: list[str]
+            ) -> None:
+                ckpt_meta = dict(placeholder_sb.metadata)
+                ckpt_ds = dict(ckpt_meta.get("delegated_script") or {})
+                ckpt_ds["pending"] = True
+                ckpt_ds["completed_acts"] = [list(a) for a in saved_acts]
+                ckpt_ds["warnings"] = list(cur_warnings)
+                ckpt_meta["delegated_script"] = ckpt_ds
+                ckpt_sb = AsmrStoryboard(
+                    title=placeholder_sb.title,
+                    subtitle=placeholder_sb.subtitle,
+                    preset_id=placeholder_sb.preset_id,
+                    language_pair=placeholder_sb.language_pair,
+                    role_name=placeholder_sb.role_name,
+                    target_duration_min=placeholder_sb.target_duration_min,
+                    segments=list(placeholder_sb.segments),
+                    binaural=placeholder_sb.binaural,
+                    soundscape=placeholder_sb.soundscape,
+                    subtitle_style=placeholder_sb.subtitle_style,
+                    video=placeholder_sb.video,
+                    audio_layers=list(placeholder_sb.audio_layers),
+                    foley_cues=list(placeholder_sb.foley_cues),
+                    allow_long_pauses=placeholder_sb.allow_long_pauses,
+                    metadata=ckpt_meta,
+                    enforce_pacing=False,
+                )
+                await self.job_store.update_job_storyboard(job_id, ckpt_sb)
+
+            segments, acts_store, script_warnings = await self._draft_multi_act_segments_via_llm(
+                job_id=job_id,
+                theme=theme,
+                preset_name=preset_name,
+                language_pair=placeholder_sb.language_pair,
+                target_duration_min=placeholder_sb.target_duration_min,
+                default_distance_m=default_distance_m,
+                act_count=act_count,
+                completed_acts=completed_acts,
+                cancel_event=cancel_event,
+                on_act_progress=_on_act,
+                on_act_saved=_on_act_saved,
+            )
+
+            # Persist checkpointed acts in metadata so retry can resume on failure
+            updated_meta = dict(placeholder_sb.metadata)
+            ds_info = dict(updated_meta.get("delegated_script") or {})
+            ds_info["completed_acts"] = acts_store
+            ds_info["warnings"] = script_warnings
+
+            if not segments:
+                ds_info["pending"] = True
+                updated_meta["delegated_script"] = ds_info
+                err_msg = (
+                    "分幕编剧未能生成有效分镜（"
+                    + ("；".join(script_warnings[:3]) if script_warnings else "LLM 返回空内容")
+                    + "），请检查剧本 LLM 配置或使用 asmr_manage_job(action='retry') 重试。"
+                )
+                failed_sb = AsmrStoryboard(
+                    title=placeholder_sb.title,
+                    subtitle=placeholder_sb.subtitle,
+                    preset_id=placeholder_sb.preset_id,
+                    language_pair=placeholder_sb.language_pair,
+                    role_name=placeholder_sb.role_name,
+                    target_duration_min=placeholder_sb.target_duration_min,
+                    segments=list(placeholder_sb.segments),
+                    binaural=placeholder_sb.binaural,
+                    soundscape=placeholder_sb.soundscape,
+                    subtitle_style=placeholder_sb.subtitle_style,
+                    video=placeholder_sb.video,
+                    audio_layers=list(placeholder_sb.audio_layers),
+                    foley_cues=list(placeholder_sb.foley_cues),
+                    allow_long_pauses=placeholder_sb.allow_long_pauses,
+                    metadata=updated_meta,
+                    enforce_pacing=False,
+                )
+                await self.job_store.update_job_storyboard(job_id, failed_sb)
+                await self.job_store.fail_job(job_id, err_msg)
+                terminal_sse = (
+                    "failed",
+                    {
+                        "job_id": job_id,
+                        "stage": "failed",
+                        "progress_percent": 0.0,
+                        "message": err_msg[:240],
+                        "updated_at": time.time(),
+                    },
+                )
+                return
+
+            ds_info["pending"] = False
+            ds_info["assembled_segment_count"] = len(segments)
+            updated_meta["delegated_script"] = ds_info
+
+            # Keep pauses healthy if LLM slipped slightly over median without foley cues
+            final_sb = AsmrStoryboard(
+                title=placeholder_sb.title,
+                subtitle=placeholder_sb.subtitle,
+                preset_id=placeholder_sb.preset_id,
+                language_pair=placeholder_sb.language_pair,
+                role_name=placeholder_sb.role_name,
+                target_duration_min=placeholder_sb.target_duration_min,
+                segments=segments,
+                binaural=placeholder_sb.binaural,
+                soundscape=placeholder_sb.soundscape,
+                subtitle_style=placeholder_sb.subtitle_style,
+                video=placeholder_sb.video,
+                audio_layers=list(placeholder_sb.audio_layers),
+                foley_cues=list(placeholder_sb.foley_cues),
+                allow_long_pauses=placeholder_sb.allow_long_pauses,
+                metadata=updated_meta,
+                enforce_pacing=False,
+            )
+            await self.job_store.update_job_storyboard(job_id, final_sb)
+            ready_prog = RenderProgress(
+                job_id=job_id,
+                stage="scripting",
+                progress_percent=15.0,
+                current_segment=0,
+                total_segments=len(segments),
+                message=f"分幕编剧完成（共 {len(acts_store)} 幕 / {len(segments)} 句），开始录制渲染…",
+                updated_at=time.time(),
+            )
+            await self.job_store.update_job_progress(job_id, ready_prog, status="queued")
+            self._publish_sse(job_id, "progress", ready_prog.to_dict())
+
+            # Release slot before handing off cleanly to _execute_job (which re-acquires & cleans up)
+            await self._release_slot(job_id)
+            slot_acquired = False
+            handed_off = True
+            await self._execute_job(
+                job_id,
+                final_sb,
+                owner_id=owner_id,
+                session_umo=session_umo,
+                auto_deliver=auto_deliver,
+                cancel_event=cancel_event,
+            )
+        except asyncio.CancelledError:
+            try:
+                await self.job_store.cancel_job(job_id, "任务已取消")
+            except Exception:
+                pass
+            terminal_sse = (
+                "cancelled",
+                {
+                    "job_id": job_id,
+                    "stage": "cancelled",
+                    "progress_percent": 0.0,
+                    "message": "任务已取消",
+                    "updated_at": time.time(),
+                },
+            )
+        except Exception as exc:
+            logger.error(f"[陪伴ASMR] 任务 {job_id} 分幕编剧失败: {type(exc).__name__}: {exc}")
+            try:
+                await self.job_store.fail_job(job_id, f"分幕编剧失败: {exc}")
+            except Exception:
+                pass
+            terminal_sse = (
+                "failed",
+                {
+                    "job_id": job_id,
+                    "stage": "failed",
+                    "progress_percent": 0.0,
+                    "message": str(exc)[:240],
+                    "updated_at": time.time(),
+                },
+            )
+        finally:
+            if slot_acquired:
+                await self._release_slot(job_id)
+            if not handed_off:
+                cur_task = asyncio.current_task()
+                if self._tasks.get(job_id) is cur_task:
+                    self._tasks.pop(job_id, None)
+                if self._cancel_events.get(job_id) is cancel_event:
+                    self._cancel_events.pop(job_id, None)
+                if terminal_sse is not None:
+                    self._publish_sse(job_id, terminal_sse[0], terminal_sse[1])
 
     async def _execute_job(
         self,

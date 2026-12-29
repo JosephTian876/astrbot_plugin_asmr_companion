@@ -1020,16 +1020,127 @@ class AsmrStoryboard:
             self.metadata = {}
         self.validate(enforce_pacing=bool(enforce_pacing))
 
+    def _foley_covered_pause_sec(self, seg_idx: int, pause_sec: float) -> float:
+        """Compute merged seconds of segment ``seg_idx``'s post-speech pause covered by anchored foley cues.
+
+        Uses exact interval union clamped to ``[0.0, pause_sec]`` so overlapping
+        cues are never double-counted while genuine ear-cleaning / brushing /
+        tapping cues anchored inside a pause are accurately deducted.
+        """
+        if pause_sec <= 0.0 or not self.foley_cues:
+            return 0.0
+
+        intervals: list[tuple[float, float]] = []
+        last_idx = len(self.segments) - 1
+
+        for cue in self.foley_cues:
+            phase = cue.anchor_phase
+            if phase == "after_pause":
+                if cue.anchor_segment_index != seg_idx:
+                    continue
+                rel_start = float(cue.offset_sec)
+                if cue.duration_sec is not None:
+                    if cue.repeat_pattern in ("rhythmic", "organic_interval"):
+                        if cue.repeat_count is not None:
+                            span = max(
+                                cue.duration_sec,
+                                (cue.repeat_count - 1) * cue.repeat_interval_sec
+                                + cue.duration_sec,
+                            )
+                            rel_end = rel_start + span
+                        else:
+                            # Repeats until pause_end in render_foley_events_track
+                            rel_end = pause_sec
+                    else:
+                        rel_end = rel_start + float(cue.duration_sec)
+                else:
+                    if cue.repeat_pattern in ("rhythmic", "organic_interval"):
+                        if cue.repeat_count is not None:
+                            span = max(
+                                cue.repeat_interval_sec,
+                                cue.repeat_count * cue.repeat_interval_sec,
+                            )
+                            rel_end = rel_start + span
+                        else:
+                            rel_end = pause_sec
+                    else:
+                        # Anchored after_pause asset plays across this pause window
+                        rel_end = pause_sec
+            elif phase == "span_segments":
+                start_idx = (
+                    cue.anchor_segment_index
+                    if cue.anchor_segment_index is not None
+                    else 0
+                )
+                end_idx = (
+                    cue.span_end_segment_index
+                    if cue.span_end_segment_index is not None
+                    else min(last_idx, start_idx + 1)
+                )
+                if not (start_idx <= seg_idx < end_idx):
+                    continue
+                rel_start = 0.0
+                if (
+                    cue.repeat_pattern == "once"
+                    and cue.duration_sec is not None
+                ):
+                    rel_end = min(pause_sec, float(cue.duration_sec))
+                else:
+                    rel_end = pause_sec
+            elif phase == "before":
+                if cue.anchor_segment_index != seg_idx + 1:
+                    continue
+                dur = float(cue.duration_sec) if cue.duration_sec is not None else min(pause_sec, 3.0)
+                rel_end = pause_sec + float(cue.offset_sec)
+                rel_start = rel_end - dur
+            else:
+                continue
+
+            clamped_start = max(0.0, min(pause_sec, rel_start))
+            clamped_end = max(0.0, min(pause_sec, rel_end))
+            if clamped_end > clamped_start:
+                intervals.append((clamped_start, clamped_end))
+
+        if not intervals:
+            return 0.0
+        intervals.sort()
+        merged_total = 0.0
+        cur_start, cur_end = intervals[0]
+        for nxt_start, nxt_end in intervals[1:]:
+            if nxt_start <= cur_end:
+                if nxt_end > cur_end:
+                    cur_end = nxt_end
+            else:
+                merged_total += cur_end - cur_start
+                cur_start, cur_end = nxt_start, nxt_end
+        merged_total += cur_end - cur_start
+        return min(pause_sec, merged_total)
+
+    def effective_inter_sentence_pauses(self) -> list[float]:
+        """Return inter-sentence dead-air pauses after deducting anchored foley cue durations."""
+        out: list[float] = []
+        for idx, seg in enumerate(self.segments[:-1]):
+            covered = self._foley_covered_pause_sec(idx, seg.pause_after_sec)
+            out.append(max(0.0, seg.pause_after_sec - covered))
+        return out
+
     def validate(self, *, enforce_pacing: bool = True) -> None:
         """Validate storyboard-level pacing and structural invariants."""
         if not self.segments:
             raise ValueError("storyboard.segments must contain at least 1 segment")
         if enforce_pacing and len(self.segments) >= 6 and not self.allow_long_pauses:
-            inter_pauses = [seg.pause_after_sec for seg in self.segments[:-1]]
-            med = float(statistics.median(inter_pauses))
+            raw_pauses = [seg.pause_after_sec for seg in self.segments[:-1]]
+            effective_pauses = self.effective_inter_sentence_pauses()
+            med = float(statistics.median(effective_pauses))
             if med > 4.5:
+                raw_med = float(statistics.median(raw_pauses))
+                deduct_note = (
+                    f" (raw {raw_med:.2f}s after deducting anchored foley cues)"
+                    if abs(raw_med - med) > 1e-3
+                    else ""
+                )
                 raise ValueError(
-                    f"Median inter-sentence pause_after_sec is {med:.2f}s (> 4.5s), "
+                    f"Median inter-sentence pause_after_sec is {med:.2f}s{deduct_note} (> 4.5s), "
                     "which creates unnatural dead air between sentences. Keep normal pauses within "
                     "0.8–2.5s and add more spoken segments or fuller sentences for longer videos "
                     "(or set allow_long_pauses=true ONLY if the user explicitly asked for sparse "

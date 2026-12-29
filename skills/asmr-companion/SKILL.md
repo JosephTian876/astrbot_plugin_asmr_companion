@@ -33,7 +33,8 @@ description: 当用户想听哄睡音频、双语 ASMR、3D 贴耳耳语、采�
 ### 第 3 步：编排细腻的 3D 双语分镜（`segments_json`）
 按真实语音时长与自然贴耳节奏规划句数（**不设句数与时长硬上限**；神经耳语 TTS 每句约 `7–10s` 朗读 + `1.2–2.0s` 自然停顿 ≈ **`9–12s`/句**）：
 - **真实句数换算**：`5 分钟 ≈ 26–34 句`、`10 分钟 ≈ 52–65 句`、`15 分钟 ≈ 75–90 句`、`30 分钟 ≈ 150–180 句`（建议每句写约 35–70 字的自然连贯多从句贴耳台词，而非零碎短语）。
-- **呼吸留白黄金节奏（严禁拉长停顿凑时长）**：连贯贴耳对话与低语用 **`0.8–1.8s`** 细腻呼吸间隔；深夜慢速哄睡或情绪渐入深眠收尾用 **`1.8–2.8s`**；**允许个别章节安排 10–30s 纯雨声/采耳/翻身等 `foley_cues` 过场留白（单句不设人为上限）**，但 `>= 6` 句时**句间停顿中位数**须 `<= 4.5s`（仅当用户明确要求稀疏冥想式超长留白时才传 `allow_long_pauses=true`），绝不靠整体拉长停顿凑片长。
+- **呼吸留白黄金节奏（严禁拉长停顿凑时长）**：连贯贴耳对话与低语用 **`0.8–1.8s`** 细腻呼吸间隔；深夜慢速哄睡或情绪渐入深眠收尾用 **`1.8–2.8s`**；**允许个别章节或采耳/拟音段落安排 6–30s 过场留白**——引擎会自动**扣除锚定在停顿内的 `foley_cues`（`after_pause` / `span_segments` / `before`）有效覆盖时长**后再校验 `>= 6` 句的有效空档中位数（须 `<= 4.5s`）；仅当用户明确要求无触发音的稀疏冥想式超长静默时才传 `allow_long_pauses=true`。
+- **超长剧本分幕容错（15–30 分钟不截断）**：除了直接传 `segments_json`（内置尾部截断抢救），还可传 `acts_json` 分幕数组（自动拼接、重排序号并校准各幕内 `foley_cues` 锚点序号），或省略 `segments_json` / `acts_json` 仅传 `theme`（及可选 `act_count`）交由后台分幕编剧逐幕生成并落盘断点。
 - **省 Token 技巧**：当 `text_subtitle_primary` 与 `text_spoken` 完全相同时，**直接省略 `text_subtitle_primary`**（引擎自动继承 `text_spoken`），可节省约 **35% 输出 Token**，让 80+ 句长脚本在单次工具调用中轻松生成！
 - **驻耳停留式 3D 走位（Linger-at-Ear）**：贴耳剧情不要总在 `±20°` 居中徘徊或每句频繁穿越 `0°`；优先让角色在**单侧极近耳位（`±60°` ~ `±80°`、`0.12–0.18m`）连续停留 1–3 句**，再伴随极轻的衣料/枕头摩挲声缓慢滑向另一只耳朵。
 - **声线风格统一连贯**：哄睡、深夜陪伴类作品从第 1 句起即统一保持 `voice_style: "whisper"`（或以 `soft_breath` 平滑过渡），避免首句偏正常音量而次句突然变成极轻耳语造成听感断层。
@@ -157,12 +158,13 @@ description: 当用户想听哄睡音频、双语 ASMR、3D 贴耳耳语、采�
 | `heartbeat_hug` | 贴胸心跳 | 超近拥抱距离、真实 CC0 `~52 BPM` 睡前慢心音（`hrtf_mono` 贴胸）+ 柔软棉被摩挲、极光薄雾 | `warm_bedroom` | `0.18m` |
 | `morning_soft` | 轻语早安 | 清透晨光轻语、微风与晨露水滴、微雨窗畔、柔和唤醒 | `quiet_studio` | `0.42m` |
 
-## 四、7 个内置声音导演工具速查
+## 四、8 个内置声音导演工具速查
 
 1. **`asmr_list_sound_assets`**：中英拼音语义检索本地 KU100 双耳包、内置 CC0 无损基础库、已缓存 AI/Freesound 与可下载 CC0 清单。
 2. **`asmr_generate_sound_cue`**：调用已配置的 AI T2A 引擎（302.ai / ElevenLabs / Stability / fal / custom_http）按 SHA-256 缓存现做定制环境音或拟音，未配置或遇拦截时自动返回本地替代建议。
-3. **`asmr_create_video`**：提交双语分镜 JSON（含 `voice_style`/`delivery_cues`/`elevation_deg`/`distance_end_m`）与可选 `audio_layers_json` / `foley_cues_json` / `mix_mode` / `room_preset`，立即返回 `job_id` 后台异步渲染并自动推送。
+3. **`asmr_create_video`**：提交双语分镜 `segments_json`、分幕数组 `acts_json` 或后台分幕编剧主题 `theme`（含 `voice_style`/`delivery_cues`/`elevation_deg`/`distance_end_m`）与可选 `audio_layers_json` / `foley_cues_json` / `mix_mode` / `room_preset`，立即返回 `job_id` 后台异步渲染并自动推送。
 4. **`asmr_job_status`**：查询指定 `job_id` 的实时进度、成品与封面来源/兜底状态，或列出当前用户最近任务。
-5. **`asmr_rerecord_segment`**：局部精修某一句台词、双语字幕、耳位轨迹或强制重录，其余分镜自动命中 SHA-256 断点缓存。
-6. **`asmr_regenerate_cover`**：当某部已完成作品的角色封面暂时回退为星光兜底、或用户想更换画面/自备封面图片时，免重录直拷原双耳音轨与字幕极速重封装并重新推送（零配音、零重混音损耗；支持指定 `preferred_route`、`custom_prompt`、`custom_cover_path` 或 `visual_theme`）。
-7. **`asmr_list_presets`**：查看全部 4 套场景预设与当前可用的原生 TTS 通道。
+5. **`asmr_manage_job`**：管理已创建任务——`action="cancel"` 取消排队或渲染中任务，`action="retry"` 断点续跑失败/已取消任务（复用已完成分镜与分幕缓存），`action="deliver"` 将已完成成品（`mp4` / `m4a` / `wav` / `md`）重新发送到当前聊天。
+6. **`asmr_rerecord_segment`**：局部精修单条或多条（`edits_json`）分镜的全部 V2 声学参数（台词、双语字幕、停顿、左右耳位、起始/结束距离 `0.05–1.50m`、仰角、`voice_style`、`delivery_cues`、增益或强制重录），未改动分镜自动命中 SHA-256 断点缓存；默认 `auto_deliver=false`（先更新画廊试听防刷屏，满意后调用 `asmr_manage_job(action="deliver")` 发送，或直接传 `auto_deliver=true`）。
+7. **`asmr_regenerate_cover`**：当某部已完成作品的角色封面暂时回退为星光兜底、或用户想更换画面/自备封面图片时，免重录直拷原双耳音轨与字幕极速重封装并重新推送（零配音、零重混音损耗；支持指定 `preferred_route`、`custom_prompt`、`custom_cover_path` 或 `visual_theme`）。
+8. **`asmr_list_presets`**：查看全部 4 套场景预设与当前可用的原生 TTS 通道。

@@ -285,12 +285,16 @@ def test_job_runner_concurrency_rerecord_cancellation_and_delivery_fallback(tmp_
             assert "mp4" in done1.outputs and Path(done1.outputs["mp4"]).is_file()
             assert "md" in done1.outputs and Path(done1.outputs["md"]).is_file()
             # Video rejected -> File(.mp4) fallback + File(.md) = 2 file messages (+ 2 stage notices)
-            file_msgs = [
-                m for m in ctx.sent if isinstance(m[1], dict) and m[1].get("type") == "file"
-            ]
-            plain_msgs = [
-                m for m in ctx.sent if isinstance(m[1], dict) and m[1].get("type") == "plain"
-            ]
+            def _msg_kind(chain: Any) -> str:
+                if isinstance(chain, dict):
+                    return str(chain.get("type") or "")
+                comps = getattr(chain, "chain", None)
+                if isinstance(comps, list) and comps:
+                    return type(comps[0]).__name__.lower()
+                return type(chain).__name__.lower()
+
+            file_msgs = [m for m in ctx.sent if _msg_kind(m[1]) == "file"]
+            plain_msgs = [m for m in ctx.sent if _msg_kind(m[1]) == "plain"]
             assert len(file_msgs) == 2
             assert len(plain_msgs) == 2
 

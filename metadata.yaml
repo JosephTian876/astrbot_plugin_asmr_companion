@@ -1,19 +1,19 @@
 name: astrbot_plugin_asmr_companion
 display_name: 陪伴ASMR
-desc: 长篇双语 3D KU100 近场双耳 ASMR 音视频工坊插件（2.0），内置 Apache-2.0 纽曼 KU100 3D 人头麦与近场 DVF、四层声源与触发音库（个人 KU100 原生双耳保护 / 合法 CC0 无损实录 / 可选 302.ai 等 AI T2A / 零版权程序化兜底）、真实 ASMR 恒定环境音 + 静态 M/S 频谱让位与共享房间反射、神经网络耳语/吐息演绎、LLM 自主声学导演（6 枚工具）、实时 WebAudio 3D 耳机试听与 CEP v2.5 深度联动。
+desc: 长篇双语 3D KU100 近场双耳 ASMR 音视频工坊插件（2.0），内置 Apache-2.0 纽曼 KU100 3D 人头麦与近场 DVF、四层声源与触发音库（个人 KU100 原生双耳保护 / 合法 CC0 无损实录 / 可选 302.ai 等 AI T2A / 零版权程序化兜底）、真实 ASMR 恒定环境音 + 静态 M/S 频谱让位与共享房间反射、神经网络耳语/吐息演绎、LLM 自主声学导演（8 枚工具，含分幕编剧与任务管理）、实时 WebAudio 3D 耳机试听与 CEP v2.5 深度联动。
 description: |
   面向 AstrBot 的旗舰级长篇双语 ASMR 音视频工坊插件（「陪伴ASMR 2.0」），采用 100% 洁净室 MIT 开源架构，既可独立安装满血使用，也可在安装「我会永远陪着你」（private_companion）时通过 CEP v2.5 自动热升级联动。
 
   核心特性：
   - 真实 3D 纽曼 KU100 近场双耳空间引擎（Apache-2.0 SADIE II + Kan-Jin-van Schaik DVF）：7 仰角环 × 72 方位角 48 kHz 实测耳廓 HRIR + 贴耳低频温暖度与近场 ILD，支持自定义 `.sofa` 头模（sofar / pysofaconventions / h5py / netCDF4）热加载，并原生保护个人 KU100 双耳录音（passthrough_binaural + mirror_ears 绝不二次 HRTF）。
   - 四层混合声源引擎与真实 ASMR 恒定声学：开箱内置 34 轨全 9 分类 48 kHz 高保真音效（21 轨 CC0-1.0 真实实录/真双耳 + 13 轨纯触感精修，覆盖采耳/擦音/耳舔/口腔音/纯气流吐息/50&52 BPM 心音/被窝/底床/拟音），支持个人 KU100 触发音上传、可选 302.ai / ElevenLabs / Stability / fal / 自托管 AI T2A 与 Freesound CC0 在线检索，并保留纯数学程序化兜底；默认恒定环境底床 + 静态中置 M/S 频谱让位（默认闪避 0.0 dB，零播客抽吸感）与鞋盒房间早期反射。
-  - 神经网络耳语/吐息路由与 6 枚自主导演 LLM 工具：支持 FishAudio / Drama-3 贴耳耳语与呼吸标签自动注入（字幕零标签泄露）、专属耳语通道路由，以及 `asmr_list_sound_assets` / `asmr_generate_sound_cue` / `asmr_create_video` 等 6 枚自主声学导演工具。
+  - 神经网络耳语/吐息路由与 8 枚自主导演 LLM 工具：支持 FishAudio / Drama-3 贴耳耳语与呼吸标签自动注入（字幕零标签泄露）、专属耳语通道路由，以及 `asmr_list_sound_assets` / `asmr_generate_sound_cue` / `asmr_create_video`（含分幕编剧与分段组装容错）/ `asmr_job_status` / `asmr_manage_job`（取消/断点续跑/重发）/ `asmr_rerecord_segment`（V2 全参+批量+防刷屏）/ `asmr_regenerate_cover` / `asmr_list_presets` 共 8 枚自主声学导演工具。
   - 旗舰双端 WebUI 工坊与实时 WebAudio 3D 耳机试听：99/99 SSOT 全部配置 + 四态安全密钥脱敏保护 + 全局模糊搜索（110 项）、原生 `PannerNode('HRTF')` 零延迟 3D 雷达舞台、声源库拖拽上传与 1 键试听、6 套 WCAG AA 画廊主题与桌面/移动双端无溢出适配。
   - 工业级分段断点续传、单句重录与 CEP v2.5 零残留联动：每句按 SHA-256 落盘 SQLite WAL 检查点，双遍 EBU R128 睡前响度母带（-18 LUFS），并在检测到陪伴插件时自动热升级角色人设、一致封面、忙碌租约与余韵记忆。
-version: 0.2.1
+version: 0.2.2
 author: JosephTian876
 repo: https://github.com/JosephTian876/astrbot_plugin_asmr_companion
-short_desc: 3D 纽曼 KU100 近场双耳 + 四层声源库 + 恒定 M/S 频谱让位 + 实时 WebAudio 3D 试听 + 6 工具自主导演的 ASMR 2.0 音视频工坊
+short_desc: 3D 纽曼 KU100 近场双耳 + 四层声源库 + 恒定 M/S 频谱让位 + 实时 WebAudio 3D 试听 + 8 工具自主导演的 ASMR 2.0 音视频工坊
 astrbot_version: ">=4.24.1,<5"
 social_link: https://github.com/JosephTian876
 category: AI 增强

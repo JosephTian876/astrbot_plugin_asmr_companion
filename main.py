@@ -2,9 +2,9 @@
 
 Provides:
 - Native AstrBot Star lifecycle (initialize / terminate)
-- 7 concise LLM FunctionTools (asmr_list_sound_assets, asmr_generate_sound_cue,
-  asmr_create_video, asmr_job_status, asmr_rerecord_segment, asmr_regenerate_cover,
-  asmr_list_presets)
+- 8 concise LLM FunctionTools (asmr_list_sound_assets, asmr_generate_sound_cue,
+  asmr_create_video, asmr_job_status, asmr_manage_job, asmr_rerecord_segment,
+  asmr_regenerate_cover, asmr_list_presets)
 - Native Multi-TTS failover + whisper/breath vocal cue routing (zero secret scraping)
 - 3D Apache-2.0 Neumann KU100 HRIR + DVF + constant ASMR M/S carving & 4-tier sound library
 - Async render queue with SQLite WAL checkpoint resume & QQ/chat delivery
@@ -303,6 +303,182 @@ def _extract_spilled_tool_kwargs(remainder: str) -> dict[str, Any]:
             if norm_preset in _KNOWN_PRESET_IDS:
                 recovered["preset_id"] = norm_preset
     return recovered
+
+
+def _salvage_truncated_segments_json(raw: Any) -> list[dict[str, Any]]:
+    """Salvage complete segment objects from a truncated JSON array string."""
+    if not isinstance(raw, str):
+        return []
+    text = raw.strip()
+    if not text:
+        return []
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)(?:```|$)", text, re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
+
+    arr_pos = text.find("[")
+    if arr_pos == -1:
+        return []
+    decoder = json.JSONDecoder()
+    idx = arr_pos + 1
+    n = len(text)
+    salvaged: list[dict[str, Any]] = []
+    while idx < n:
+        while idx < n and text[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= n or text[idx] == "]":
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict) and str(obj.get("text_spoken") or "").strip():
+            salvaged.append(obj)
+        idx = end_idx
+    return salvaged
+
+
+def _parse_delivery_cues_arg(raw: Any) -> list[str] | None:
+    """Parse delivery_cues tool argument; empty string/None keeps existing cues unchanged."""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        return [str(c or "").strip() for c in raw if str(c or "").strip()]
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.lower() in ("none", "clear", "[]"):
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [str(c or "").strip() for c in parsed if str(c or "").strip()]
+        except json.JSONDecodeError:
+            pass
+    return [c.strip() for c in text.replace("，", ",").split(",") if c.strip()]
+
+
+def _assemble_acts_payload(
+    raw_acts: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str]:
+    """Assemble multi-act segmented script JSON with fault tolerance and foley index offsetting.
+
+    Accepts ``acts_json`` as a list of segment lists ``[[seg, ...], ...]`` or a list of
+    act objects ``[{"act_title": "...", "segments": [...], "foley_cues": [...]}, ...]``.
+    Returns ``(merged_segments, shifted_foley_cues, assembly_warnings, remainder)``.
+    """
+    remainder = ""
+    try:
+        parsed, remainder = _parse_tolerant_json_payload(raw_acts)
+    except json.JSONDecodeError:
+        # Salvage top-level complete elements if the outer acts array was truncated
+        if not isinstance(raw_acts, str):
+            raise
+        text = raw_acts.strip()
+        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)(?:```|$)", text, re.IGNORECASE)
+        if fenced:
+            text = fenced.group(1).strip()
+        arr_pos = text.find("[")
+        if arr_pos == -1:
+            raise
+        decoder = json.JSONDecoder()
+        idx = arr_pos + 1
+        n = len(text)
+        salvaged_acts: list[Any] = []
+        while idx < n:
+            while idx < n and text[idx] in " \t\r\n,":
+                idx += 1
+            if idx >= n or text[idx] == "]":
+                break
+            try:
+                elem, end_idx = decoder.raw_decode(text, idx)
+            except json.JSONDecodeError:
+                # Try salvaging complete segments inside the trailing truncated act
+                tail_segs = _salvage_truncated_segments_json(text[idx:])
+                if tail_segs:
+                    salvaged_acts.append(tail_segs)
+                break
+            salvaged_acts.append(elem)
+            idx = end_idx
+        if not salvaged_acts:
+            raise
+        parsed = salvaged_acts
+
+    if isinstance(parsed, Mapping) and isinstance(parsed.get("acts"), list):
+        acts_list = parsed["acts"]
+    elif isinstance(parsed, list):
+        acts_list = parsed
+    else:
+        raise ValueError("acts_json 必须为分幕数组（或包含 acts 数组的对象）")
+
+    merged_segments: list[dict[str, Any]] = []
+    shifted_cues: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    for act_idx, act_item in enumerate(acts_list):
+        act_segs_raw: Any = None
+        act_cues_raw: Any = None
+        if isinstance(act_item, list):
+            act_segs_raw = act_item
+        elif isinstance(act_item, Mapping):
+            act_segs_raw = act_item.get("segments")
+            act_cues_raw = act_item.get("foley_cues")
+            if isinstance(act_segs_raw, str):
+                try:
+                    act_segs_raw, _ = _parse_tolerant_json_payload(act_segs_raw)
+                except json.JSONDecodeError:
+                    act_segs_raw = _salvage_truncated_segments_json(act_segs_raw)
+        elif isinstance(act_item, str):
+            try:
+                act_segs_raw, _ = _parse_tolerant_json_payload(act_item)
+            except json.JSONDecodeError:
+                act_segs_raw = _salvage_truncated_segments_json(act_item)
+
+        if not isinstance(act_segs_raw, list) or not act_segs_raw:
+            warnings.append(f"第 {act_idx + 1} 幕无有效分镜，已自动跳过")
+            continue
+
+        offset = len(merged_segments)
+        valid_in_act = 0
+        for seg_raw in act_segs_raw:
+            if not isinstance(seg_raw, Mapping):
+                continue
+            if not str(seg_raw.get("text_spoken") or "").strip():
+                continue
+            seg_copy = dict(seg_raw)
+            seg_copy["index"] = len(merged_segments)
+            merged_segments.append(seg_copy)
+            valid_in_act += 1
+
+        if valid_in_act == 0:
+            warnings.append(f"第 {act_idx + 1} 幕缺少有效台词，已自动跳过")
+            continue
+
+        if isinstance(act_cues_raw, list):
+            for cue_raw in act_cues_raw:
+                if not isinstance(cue_raw, Mapping):
+                    continue
+                cue_copy = dict(cue_raw)
+                if cue_copy.get("anchor_segment_index") not in (None, ""):
+                    try:
+                        cue_copy["anchor_segment_index"] = (
+                            int(cue_copy["anchor_segment_index"]) + offset
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                if cue_copy.get("span_end_segment_index") not in (None, ""):
+                    try:
+                        cue_copy["span_end_segment_index"] = (
+                            int(cue_copy["span_end_segment_index"]) + offset
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                shifted_cues.append(cue_copy)
+
+    if not merged_segments:
+        raise ValueError("acts_json 中未解析出任何有效分镜")
+    return merged_segments, shifted_cues, warnings, remainder
 
 
 def _compact_llm_asset_item(asset: Any) -> dict[str, Any]:
@@ -634,7 +810,7 @@ class AsmrCompanionPlugin(Star):
         prefix = role_name or PLUGIN_DISPLAY_NAME
         return f"{prefix} · {preset_zh}"
 
-    # ------------------------------------------------------- 7 LLM FunctionTools
+    # ------------------------------------------------------- 8 LLM FunctionTools
     @filter.llm_tool(name="asmr_list_sound_assets")
     async def asmr_list_sound_assets(
         self,
@@ -833,65 +1009,49 @@ class AsmrCompanionPlugin(Star):
         mix_mode: str = "",
         room_preset: str = "",
         allow_long_pauses: bool = False,
+        acts_json: str = "",
+        theme: str = "",
+        act_count: int = 0,
     ) -> str:
-        """异步创建并渲染一部双语 3D KU100 近场双耳 ASMR 音视频作品（立即返回 job_id，后台完成耳语配音、3D 空间与多轨声景/触发音混音、静态 M/S 频谱让位与静谧静态画卷双语字幕视频后自动推送）。
+        """异步渲染 3D KU100 双耳 ASMR（立即返回 job_id；详规见 asmr-companion 技能）。
 
-        【声音导演核心规则（必读）】
-        1. 自然呼吸停顿（严禁拉长停顿凑时长）：pause_after_sec 常规贴耳对话 0.8–1.8s，深眠渐慢收尾 1.8–2.8s，仅当安排了定时 foley_cue / 纯雨声过场留白时可用更长停顿（单句不设人为上限，但 >=6 句时句间停顿中位数须 <=4.5s，否则校验报错；仅当用户明确要求稀疏冥想式超长留白时才传 allow_long_pauses=true）。
-        2. 真实句数与时长换算（不设句数与时长硬上限）：神经耳语 TTS 平均每句朗读 ~7–10s + 自然停顿 1.2–2.0s ≈ 9–12s/句。目标句数参考：5 分钟 ≈ 26–34 句，10 分钟 ≈ 52–65 句，15 分钟 ≈ 75–90 句，30 分钟 ≈ 150–180 句（请写约 35–70 字的自然多从句贴耳台词而非零碎短语）。
-        3. 省 Token 技巧：当 text_subtitle_primary 与 text_spoken 完全相同时，请直接省略 text_subtitle_primary 字段（引擎自动继承 text_spoken），可节省约 35% 输出 token，轻松一次生成 80+ 句长脚本。
-        4. 声学与拟音纪律：全程保持一致的 voice_style（如始终 "whisper"），在单侧极近耳位（±60°..±80°，0.12–0.18m）连续驻留 1–3 句后再缓慢滑向另一耳；使用 cc0_heartbeat_warm_slow（52 BPM 睡前心音）时必须设 spatial_mode="hrtf_mono"（严禁 stereo_bed）；除非用户明确要求配乐，严禁无故加入 cc0_piano_kawai_* 等钢琴/乐器提示音。
-        5. Drama-3 自由声音导演标签（无词表限制）：使用 FishAudio Drama-3 通道时，可直接在 text_spoken 中用半角 `[...]` 自由编写任意自然语言的语气、呼吸、情绪、微声效或语速演技指导（灵活匹配用户期望的氛围与亲密程度），例如中文氛围开场 `[极度贴近耳畔的轻柔微醺气声，语速缓慢，尾音柔和]` + 句中英文物理微声效（`[soft exhale]`、`[sigh]`、`[soft kiss]`、`[gentle lip smack]`、`[soft breathy giggle]`）+ 句中情绪转折（`[轻柔长吐息][温柔耳畔低语]`或`[soft sigh][tender close whisper]`）。引擎会将作者编写的 `[...]` 原样透传给 Drama-3（不重复叠写前缀），并在导出 `.ass` 字幕与 `.md` 剧本及非 Drama-3 通道时自动净洗剥离。三大实测避坑：(a) 严禁用圆括号 `(...)`/`（...）` 写导演词（会被原样朗读），必须只用半角 `[...]`；(b) 切勿写字面拟声词期望产出物理音效（会被当普通音节读出），用英文 `[...]` 触发真实呼吸/唇齿微声效；(c) 呼吸与微声效标签必须锚定真实台词，严禁写无台词的纯连喘串以防触发异常长循环。
+        停顿 0.8–1.8s（深眠 1.8–2.8s，中位数扣 foley_cue <=4.5s）；15m≈75–90 句；同台词省 text_subtitle_primary 省 35%；心音用 hrtf_mono；无配乐勿加 cc0_piano_kawai_*；导演词用 [...]。
 
         Args:
-            title(string): 作品标题，例如「星光耳语 · 雨夜哄睡」
-            segments_json(string): JSON 数组字符串（至少 1 句，不设硬上限）。每个分镜对象含 text_spoken、text_subtitle_secondary（text_subtitle_primary 与 text_spoken 相同时请省略以省约 35% token）、pause_after_sec（>=0，常规 0.8–1.8s、深眠 1.8–2.8s、过场拟音可更长；>=6 句时中位数须 <=4.5s）、pan_start_deg、pan_end_deg（推荐 ±60°..±80° 驻耳停留）、distance_m（0.12–0.18m 极近贴耳）、emotion、whisper_hint，以及可选 V2 字段 voice_style(normal/whisper/soft_breath/tender_talk，哄睡全程保持一致)、delivery_cues(["sigh","exhale","soft","slow"])、distance_end_m、elevation_deg
-            preset_id(string): 场景预设 ID：sleep_whisper / rainy_fireplace / heartbeat_hug / morning_soft / custom
-            language_pair(string): 语言搭配：ja-zh / zh-ja / zh-only / ja-only / en-zh
-            target_duration_min(number): 目标作品参考时长（分钟，>0，不设硬上限）
-            auto_deliver(boolean): 渲染完成后是否自动推送到当前聊天会话，默认 true
-            visual_theme(string): 可选视觉画面主题覆盖：starlight_bokeh / rain_window / fireplace_glow / aurora_mist / minimal_clean（默认静谧静态画卷+柔和暗角+双语字幕，零闪烁特效）
-            audio_layers_json(string): 可选 V2 自定义多轨环境底床 JSON 数组，每项支持 asset_id、prompt、source(auto/asset/ai/procedural)、volume_db、spatial_mode、pan_deg、distance_m、mirror_ears、loop_sec
-            foley_cues_json(string): 可选 V2 定点 3D 触发音/拟音编排 JSON 数组（除非用户明确要配乐，切勿塞入 cc0_piano_kawai_* 钢琴音），每项支持 asset_id、prompt、category、source、anchor_segment_index、anchor_phase(before/during/after_pause/span_segments/absolute)、offset_sec、duration_sec、repeat_pattern、spatial_mode(hrtf_mono/passthrough_binaural/stereo_bed)、pan_start_deg、pan_end_deg、distance_start_m、distance_end_m、mirror_ears、gain_db
-            mix_mode(string): 可选混音模式覆盖：constant_carve（默认恒定环境+M/S频谱让位）/ constant_flat / podcast_ducking
-            room_preset(string): 可选物理房间早期反射预设覆盖：warm_bedroom / wooden_cabin / quiet_studio / off
-            allow_long_pauses(boolean): 可选，默认 false；仅当用户明确要求稀疏冥想式超长静默留白时才设为 true，以豁免句间停顿中位数 >4.5s 校验
+            title(string): 标题
+            segments_json(string): 分镜 JSON（与 acts_json/theme 三选一）
+            preset_id(string): 预设 ID
+            language_pair(string): 语言搭配（默认 ja-zh）
+            target_duration_min(number): 目标分钟数(>0)
+            auto_deliver(boolean): 完成后自动推送，默认 true
+            visual_theme(string): 可选画面主题
+            audio_layers_json(string): 可选环境底床 JSON
+            foley_cues_json(string): 可选 3D 触发音 JSON
+            mix_mode(string): 混音模式覆盖
+            room_preset(string): 房间反射预设覆盖
+            allow_long_pauses(boolean): 仅稀疏冥想长留白传 true
+            acts_json(string): 分幕 JSON（自动组装并校准触发音）
+            theme(string): 编剧主题（无分镜时后台分幕编剧）
+            act_count(number): 分幕数（0 自动，1–12）
         """
-        if not isinstance(segments_json, (list, Mapping)) and not str(segments_json or "").strip():
+        has_segments = isinstance(segments_json, (list, Mapping)) or bool(
+            str(segments_json or "").strip()
+        )
+        has_acts = isinstance(acts_json, (list, Mapping)) or bool(
+            str(acts_json or "").strip()
+        )
+        clean_theme = str(theme or "").strip()
+
+        if not has_segments and not has_acts and not clean_theme:
             return json.dumps(
                 {
                     "ok": False,
-                    "error": "segments_json 不能为空，请至少提供 1 条分镜",
+                    "error": "segments_json、acts_json 与 theme 不能同时为空，请至少提供分镜数组、分幕数组或编剧主题",
                 },
                 ensure_ascii=False,
             )
 
-        try:
-            raw_parsed, seg_remainder = _parse_tolerant_json_payload(segments_json)
-        except json.JSONDecodeError as exc:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": f"segments_json 不是合法 JSON: {exc.msg}",
-                },
-                ensure_ascii=False,
-            )
-
-        if isinstance(raw_parsed, Mapping) and isinstance(raw_parsed.get("segments"), list):
-            segments_list = raw_parsed["segments"]
-        elif isinstance(raw_parsed, list):
-            segments_list = raw_parsed
-        else:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": "segments_json 必须为分镜对象数组（或包含 segments 数组的对象）",
-                },
-                ensure_ascii=False,
-            )
-
-        spilled_kwargs = _extract_spilled_tool_kwargs(seg_remainder)
-
+        spilled_kwargs: dict[str, Any] = {}
         audio_layers_list: list[Any] = []
         has_audio_layers = isinstance(audio_layers_json, (list, Mapping)) or bool(
             str(audio_layers_json or "").strip()
@@ -928,13 +1088,145 @@ class AsmrCompanionPlugin(Star):
                     ensure_ascii=False,
                 )
 
+        owner_id, session_umo = _event_identity(event)
+
+        # Mode A: Delegated background multi-act scripting (segments_json & acts_json omitted, theme given)
+        if not has_segments and not has_acts and clean_theme:
+            eff_preset_id = str(preset_id or "sleep_whisper").strip() or "sleep_whisper"
+            eff_title = str(title or "").strip()
+            if not eff_title:
+                eff_title = await self._synthesize_default_title(
+                    eff_preset_id, owner_id=owner_id
+                )
+            try:
+                duration_val = float(target_duration_min)
+                act_cnt = int(act_count or 0)
+                job = await self.job_runner.submit_delegated_script_job(
+                    theme=clean_theme,
+                    title=eff_title,
+                    preset_id=eff_preset_id,
+                    language_pair=str(language_pair or "ja-zh").strip(),
+                    target_duration_min=duration_val,
+                    act_count=act_cnt,
+                    visual_theme=str(visual_theme or "").strip(),
+                    audio_layers=audio_layers_list,
+                    foley_cues=foley_cues_list,
+                    mix_mode=str(mix_mode or "").strip(),
+                    room_preset=str(room_preset or "").strip(),
+                    allow_long_pauses=bool(allow_long_pauses),
+                    owner_id=owner_id,
+                    session_umo=session_umo,
+                    auto_deliver=bool(auto_deliver),
+                )
+            except (PluginDisabledError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+            ds_meta = (
+                job.storyboard.metadata.get("delegated_script", {})
+                if isinstance(job.storyboard.metadata, Mapping)
+                else {}
+            )
+            return json.dumps(
+                {
+                    "ok": True,
+                    "job_id": job.job_id,
+                    "status": job.status,
+                    "mode": "delegated_multi_act",
+                    "title": job.title,
+                    "preset_id": job.preset_id,
+                    "planned_acts": int(ds_meta.get("act_count") or 1),
+                    "audio_layer_count": len(job.storyboard.audio_layers),
+                    "foley_cue_count": len(job.storyboard.foley_cues),
+                    "auto_deliver": bool(auto_deliver),
+                    "message": "已加入后台分幕编剧与异步渲染队列，完成后将自动处理成品；现在请用自然温柔的口吻安抚对方稍等片刻。",
+                },
+                ensure_ascii=False,
+            )
+
+        # Mode B / C: Direct segments_json and/or segmented acts_json assembly with truncation salvage
+        segments_list: list[Any] = []
+        raw_parsed: Any = None
+        assembly_warnings: list[str] = []
+        salvaged_truncated = False
+
+        if has_segments:
+            try:
+                raw_parsed, seg_remainder = _parse_tolerant_json_payload(segments_json)
+                for k, v in _extract_spilled_tool_kwargs(seg_remainder).items():
+                    spilled_kwargs.setdefault(k, v)
+            except json.JSONDecodeError as exc:
+                salvaged = _salvage_truncated_segments_json(segments_json)
+                if salvaged:
+                    raw_parsed = salvaged
+                    salvaged_truncated = True
+                    assembly_warnings.append(
+                        f"检测到 segments_json 尾部截断，已容错抢救前 {len(salvaged)} 条完整分镜"
+                    )
+                    logger.warning(
+                        f"[{PLUGIN_DISPLAY_NAME}] segments_json 尾部截断，已容错保留 {len(salvaged)} 条完整分镜"
+                    )
+                else:
+                    return json.dumps(
+                        {
+                            "ok": False,
+                            "error": f"segments_json 不是合法 JSON: {exc.msg}",
+                        },
+                        ensure_ascii=False,
+                    )
+
+            if isinstance(raw_parsed, Mapping) and isinstance(raw_parsed.get("segments"), list):
+                segments_list.extend(raw_parsed["segments"])
+            elif isinstance(raw_parsed, list):
+                segments_list.extend(raw_parsed)
+            else:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "segments_json 必须为分镜对象数组（或包含 segments 数组的对象）",
+                    },
+                    ensure_ascii=False,
+                )
+
+        if has_acts:
+            try:
+                act_segs, act_cues, act_warns, acts_rem = _assemble_acts_payload(acts_json)
+                for k, v in _extract_spilled_tool_kwargs(acts_rem).items():
+                    spilled_kwargs.setdefault(k, v)
+                base_offset = len(segments_list)
+                for seg_item in act_segs:
+                    seg_copy = dict(seg_item)
+                    seg_copy["index"] = len(segments_list)
+                    segments_list.append(seg_copy)
+                for cue_item in act_cues:
+                    cue_copy = dict(cue_item)
+                    if base_offset and cue_copy.get("anchor_segment_index") not in (None, ""):
+                        try:
+                            cue_copy["anchor_segment_index"] = (
+                                int(cue_copy["anchor_segment_index"]) + base_offset
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                    if base_offset and cue_copy.get("span_end_segment_index") not in (None, ""):
+                        try:
+                            cue_copy["span_end_segment_index"] = (
+                                int(cue_copy["span_end_segment_index"]) + base_offset
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                    foley_cues_list.append(cue_copy)
+                assembly_warnings.extend(act_warns)
+            except (json.JSONDecodeError, ValueError) as exc:
+                return json.dumps(
+                    {"ok": False, "error": f"acts_json 无效: {exc}"},
+                    ensure_ascii=False,
+                )
+
         if spilled_kwargs:
             logger.info(
                 f"[{PLUGIN_DISPLAY_NAME}] 容错解析从溢出尾部恢复参数: "
                 f"{sorted(spilled_kwargs.keys())}"
             )
 
-        owner_id, session_umo = _event_identity(event)
         eff_preset_id = str(preset_id or "sleep_whisper").strip() or "sleep_whisper"
         if eff_preset_id == "sleep_whisper" and "preset_id" in spilled_kwargs:
             eff_preset_id = str(spilled_kwargs["preset_id"])
@@ -997,21 +1289,23 @@ class AsmrCompanionPlugin(Star):
         except (PluginDisabledError, ValueError, TypeError, KeyError, RuntimeError) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
-        return json.dumps(
-            {
-                "ok": True,
-                "job_id": job.job_id,
-                "status": job.status,
-                "title": job.title,
-                "preset_id": job.preset_id,
-                "segment_count": len(job.storyboard.segments),
-                "audio_layer_count": len(job.storyboard.audio_layers),
-                "foley_cue_count": len(job.storyboard.foley_cues),
-                "auto_deliver": bool(auto_deliver),
-                "message": "已加入后台异步渲染队列，完成后将自动发送成品；现在请用自然温柔的口吻安抚对方稍等片刻。",
-            },
-            ensure_ascii=False,
-        )
+        resp_payload: dict[str, Any] = {
+            "ok": True,
+            "job_id": job.job_id,
+            "status": job.status,
+            "title": job.title,
+            "preset_id": job.preset_id,
+            "segment_count": len(job.storyboard.segments),
+            "audio_layer_count": len(job.storyboard.audio_layers),
+            "foley_cue_count": len(job.storyboard.foley_cues),
+            "auto_deliver": bool(auto_deliver),
+            "message": "已加入后台异步渲染队列，完成后将自动发送成品；现在请用自然温柔的口吻安抚对方稍等片刻。",
+        }
+        if salvaged_truncated:
+            resp_payload["salvaged_truncated"] = True
+        if assembly_warnings:
+            resp_payload["assembly_warnings"] = assembly_warnings
+        return json.dumps(resp_payload, ensure_ascii=False)
 
     @filter.llm_tool(name="asmr_job_status")
     async def asmr_job_status(
@@ -1082,6 +1376,119 @@ class AsmrCompanionPlugin(Star):
             ensure_ascii=False,
         )
 
+    @filter.llm_tool(name="asmr_manage_job")
+    async def asmr_manage_job(
+        self,
+        event: AstrMessageEvent,
+        action: str = "",
+        job_id: str = "",
+        media_kind: str = "mp4",
+        send_script_md: bool = False,
+        delivery_mode: str = "",
+        auto_deliver: bool = True,
+    ) -> str:
+        """管理陪伴ASMR 任务：取消进行中任务（cancel）、断点续跑失败/已取消任务（retry，复用已完成分镜缓存），或重发已完成作品（deliver）。
+
+        Args:
+            action(string): 管理动作：cancel / retry / deliver
+            job_id(string): 目标任务 ID（可先通过 asmr_job_status 查询）
+            media_kind(string): 仅 deliver 生效，发送文件类型：mp4（默认）/ m4a / wav / md
+            send_script_md(boolean): 仅 deliver 生效，是否附带发送双语剧本 .md，默认 false
+            delivery_mode(string): 仅 deliver 生效，发送模式覆盖：video_then_file / file_only / video_only
+            auto_deliver(boolean): 仅 retry 生效，续跑完成后是否自动推送到当前聊天，默认 true
+        """
+        clean_action = str(action or "").strip().lower()
+        clean_id = str(job_id or "").strip()
+        if clean_action not in ("cancel", "retry", "deliver"):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": f"不支持的 action: {action!r}（仅支持 cancel / retry / deliver）",
+                },
+                ensure_ascii=False,
+            )
+        if not clean_id:
+            return json.dumps({"ok": False, "error": "job_id 不能为空"}, ensure_ascii=False)
+
+        _, session_umo = _event_identity(event)
+        try:
+            if clean_action == "cancel":
+                job = await self.job_runner.cancel_job(clean_id)
+                already_terminal = job.status in ("completed", "failed")
+                msg = (
+                    f"任务当前已处于终态（{job.status}），无需取消。"
+                    if already_terminal
+                    else "已取消任务，已录制的分镜缓存已保留，后续可随时用 retry 断点续跑。"
+                )
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "action": "cancel",
+                        "job_id": job.job_id,
+                        "status": job.status,
+                        "already_terminal": already_terminal,
+                        "message": msg,
+                    },
+                    ensure_ascii=False,
+                )
+
+            if clean_action == "retry":
+                job = await self.job_runner.retry_job(
+                    clean_id,
+                    auto_deliver=bool(auto_deliver),
+                    session_umo=session_umo,
+                )
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "action": "retry",
+                        "job_id": job.job_id,
+                        "status": job.status,
+                        "auto_deliver": bool(auto_deliver),
+                        "message": "已启动断点续跑，将自动复用已完成分镜缓存并继续渲染。",
+                    },
+                    ensure_ascii=False,
+                )
+
+            # action == "deliver"
+            receipt = await self.job_runner.deliver_job(
+                clean_id,
+                target_umo=session_umo,
+                media_kind=str(media_kind or "mp4").strip().lower() or "mp4",
+                send_script_md=bool(send_script_md),
+                delivery_mode=str(delivery_mode or "").strip(),
+            )
+            return json.dumps(
+                {
+                    "ok": True,
+                    "action": "deliver",
+                    "job_id": clean_id,
+                    "delivered": bool(receipt.get("delivered")),
+                    "media_kind": receipt.get("media_kind", media_kind),
+                    "fallback_gallery_only": bool(receipt.get("fallback_gallery_only")),
+                    "receipt": receipt,
+                    "message": (
+                        "已重新发送成品到当前聊天。"
+                        if receipt.get("delivered")
+                        else "聊天直传未送达，已发送画廊播放指引。"
+                    ),
+                },
+                ensure_ascii=False,
+            )
+        except (
+            PluginDisabledError,
+            JobNotFoundError,
+            JobConflictError,
+            FileNotFoundError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+        ) as exc:
+            return json.dumps(
+                {"ok": False, "action": clean_action, "job_id": clean_id, "error": str(exc)},
+                ensure_ascii=False,
+            )
+
     @filter.llm_tool(name="asmr_rerecord_segment")
     async def asmr_rerecord_segment(
         self,
@@ -1095,57 +1502,134 @@ class AsmrCompanionPlugin(Star):
         pan_start_deg: float = 999.0,
         pan_end_deg: float = 999.0,
         distance_m: float = -1.0,
+        distance_end_m: float = -1.0,
+        elevation_deg: float = 999.0,
+        emotion: str = "",
+        whisper_hint: str = "",
+        voice_style: str = "",
+        delivery_cues: str = "",
+        voice_gain_db: float = 999.0,
+        tts_provider_override: str = "",
+        voice_override: str = "",
         force_new_take: bool = False,
+        edits_json: str = "",
+        auto_deliver: bool = False,
     ) -> str:
-        """修改已完成 ASMR 作品中的某一条分镜台词、双语字幕、左右耳位或距离并重新渲染（未改动分镜自动复用断点缓存）。
+        """局部精修已完成 ASMR 作品的单条或多条分镜（含 V2 完整声学参数），自动复用未改动分镜的断点缓存；默认仅更新画廊预览而不刷屏重发，确认后再发送。
 
         Args:
             job_id(string): 目标作品的任务 ID
-            segment_index(number): 要修改的分镜序号（从 0 开始）
-            text_spoken(string): 可选新配音台词，留空则沿用原台词
-            text_subtitle_primary(string): 可选新主字幕，留空则沿用原主字幕
-            text_subtitle_secondary(string): 可选新副字幕/译文，留空则沿用原译文
-            pause_after_sec(number): 可选新句后停顿秒数（>= 0，常规建议 0.8–2.8 秒，不设硬上限），传入负数表示保持不变
-            pan_start_deg(number): 可选新起始方位角（-90 到 +90），传入 >=900 表示保持不变
-            pan_end_deg(number): 可选新结束方位角（-90 到 +90），传入 >=900 表示保持不变
-            distance_m(number): 可选新发声距离（0.15-1.50 米），传入负数表示保持不变
+            segment_index(number): 要修改的分镜序号（从 0 开始；使用 edits_json 批量修改时可省略）
+            text_spoken(string): 可选新配音台词，留空沿用原台词
+            text_subtitle_primary(string): 可选新主字幕，留空沿用原主字幕
+            text_subtitle_secondary(string): 可选新副字幕/译文，留空沿用原译文
+            pause_after_sec(number): 可选新句后停顿秒数（>= 0，常规建议 0.8–2.8 秒，不设硬上限），负数表示保持不变
+            pan_start_deg(number): 可选新起始方位角（-90 到 +90），>=900 表示保持不变
+            pan_end_deg(number): 可选新结束方位角（-90 到 +90），>=900 表示保持不变
+            distance_m(number): 可选新起始发声距离（0.05-1.50 米），负数表示保持不变
+            distance_end_m(number): 可选新结束发声距离（0.05-1.50 米），负数表示保持不变
+            elevation_deg(number): 可选新仰角（-45 到 +45 度），>=900 表示保持不变
+            emotion(string): 可选情绪标签覆盖，留空保持不变
+            whisper_hint(string): 可选气声/耳语演绎提示覆盖，留空保持不变
+            voice_style(string): 可选 V2 声线风格覆盖：normal / whisper / soft_breath / tender_talk / custom
+            delivery_cues(string): 可选 V2 呼吸/演绎标签（逗号分隔或 JSON 数组，如 "sigh,soft"，传 "clear" 清空）
+            voice_gain_db(number): 可选单句人声增益（-12 到 +6 dB），>=900 表示保持不变
+            tts_provider_override(string): 可选单句 TTS 通道 ID 覆盖
+            voice_override(string): 可选单句音色覆盖
             force_new_take(boolean): 设为 true 时即使台词未变也强制重录新一条配音
+            edits_json(string): 可选批量编辑 JSON 数组（一次改多句只触发 1 次重渲），每项含 segment_index 及上述任意字段
+            auto_deliver(boolean): 重录完成后是否自动推送到聊天，默认 false（防反复精修刷屏；满意后可调 asmr_manage_job(action="deliver") 发送）
         """
         _ = event
         clean_id = str(job_id or "").strip()
         if not clean_id:
             return json.dumps({"ok": False, "error": "job_id 不能为空"}, ensure_ascii=False)
+
+        has_batch = isinstance(edits_json, (list, Mapping)) or bool(
+            str(edits_json or "").strip()
+        )
         try:
-            seg_idx = int(segment_index)
-            if seg_idx < 0:
-                return json.dumps(
-                    {"ok": False, "error": "segment_index 必须为 >= 0 的整数"},
-                    ensure_ascii=False,
+            if has_batch:
+                parsed_edits, _ = _parse_tolerant_json_payload(edits_json)
+                if not isinstance(parsed_edits, list) or not parsed_edits:
+                    return json.dumps(
+                        {"ok": False, "error": "edits_json 必须为非空编辑对象数组"},
+                        ensure_ascii=False,
+                    )
+                job, modified_indices = await self.job_runner.rerecord_segments(
+                    clean_id,
+                    parsed_edits,
+                    auto_deliver=bool(auto_deliver),
                 )
-            job = await self.job_runner.rerecord_segment(
-                clean_id,
-                seg_idx,
-                text_spoken=text_spoken if str(text_spoken).strip() else None,
-                text_subtitle_primary=(
-                    text_subtitle_primary if str(text_subtitle_primary).strip() else None
-                ),
-                text_subtitle_secondary=(
-                    text_subtitle_secondary if str(text_subtitle_secondary).strip() else None
-                ),
-                pause_after_sec=float(pause_after_sec) if float(pause_after_sec) >= 0.0 else None,
-                pan_start_deg=float(pan_start_deg) if abs(float(pan_start_deg)) < 900.0 else None,
-                pan_end_deg=float(pan_end_deg) if abs(float(pan_end_deg)) < 900.0 else None,
-                distance_m=float(distance_m) if float(distance_m) > 0.0 else None,
-                force_new_take=bool(force_new_take),
-                auto_deliver=True,
+                primary_idx = modified_indices[0]
+            else:
+                seg_idx = int(segment_index)
+                if seg_idx < 0:
+                    return json.dumps(
+                        {"ok": False, "error": "segment_index 必须为 >= 0 的整数"},
+                        ensure_ascii=False,
+                    )
+                pause_val = float(pause_after_sec)
+                pan_s_val = float(pan_start_deg)
+                pan_e_val = float(pan_end_deg)
+                dist_val = float(distance_m)
+                dist_e_val = float(distance_end_m)
+                elev_val = float(elevation_deg)
+                gain_val = float(voice_gain_db)
+
+                job = await self.job_runner.rerecord_segment(
+                    clean_id,
+                    seg_idx,
+                    text_spoken=text_spoken if str(text_spoken).strip() else None,
+                    text_subtitle_primary=(
+                        text_subtitle_primary if str(text_subtitle_primary).strip() else None
+                    ),
+                    text_subtitle_secondary=(
+                        text_subtitle_secondary if str(text_subtitle_secondary).strip() else None
+                    ),
+                    pause_after_sec=pause_val if pause_val >= 0.0 else None,
+                    pan_start_deg=pan_s_val if abs(pan_s_val) < 900.0 else None,
+                    pan_end_deg=pan_e_val if abs(pan_e_val) < 900.0 else None,
+                    distance_m=dist_val if dist_val >= 0.0 else None,
+                    distance_end_m=dist_e_val if dist_e_val >= 0.0 else None,
+                    elevation_deg=elev_val if abs(elev_val) < 900.0 else None,
+                    emotion=str(emotion).strip() if str(emotion or "").strip() else None,
+                    whisper_hint=(
+                        str(whisper_hint).strip() if str(whisper_hint or "").strip() else None
+                    ),
+                    voice_style=(
+                        str(voice_style).strip() if str(voice_style or "").strip() else None
+                    ),
+                    delivery_cues=_parse_delivery_cues_arg(delivery_cues),
+                    voice_gain_db=gain_val if abs(gain_val) < 900.0 else None,
+                    tts_provider_override=(
+                        str(tts_provider_override).strip()
+                        if str(tts_provider_override or "").strip()
+                        else None
+                    ),
+                    voice_override=(
+                        str(voice_override).strip() if str(voice_override or "").strip() else None
+                    ),
+                    force_new_take=bool(force_new_take),
+                    auto_deliver=bool(auto_deliver),
+                )
+                modified_indices = [seg_idx]
+                primary_idx = seg_idx
+
+            msg = (
+                "已提交重录精修（复用未改动分镜断点缓存），完成后将自动推送最新成品。"
+                if auto_deliver
+                else "已提交重录精修（复用未改动分镜断点缓存）；本次默认不自动推送以避免修稿刷屏，完成后可在画廊试听，满意后调用 asmr_manage_job(action='deliver') 发送成品。"
             )
             return json.dumps(
                 {
                     "ok": True,
                     "job_id": job.job_id,
-                    "segment_index": seg_idx,
+                    "segment_index": primary_idx,
+                    "modified_segments": modified_indices,
                     "status": job.status,
-                    "message": "已提交单句精修重录，其余分镜将自动命中断点缓存加速完成。",
+                    "auto_deliver": bool(auto_deliver),
+                    "message": msg,
                 },
                 ensure_ascii=False,
             )
@@ -1156,6 +1640,7 @@ class AsmrCompanionPlugin(Star):
             IndexError,
             ValueError,
             TypeError,
+            json.JSONDecodeError,
         ) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
