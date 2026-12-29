@@ -1121,3 +1121,163 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
             await plugin.terminate()
 
     asyncio.run(_run())
+
+
+def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: Path) -> None:
+    """R2 P1 & P2 regressions:
+    1. Unowned WebUI job (owner_id=='') is strictly denied to non-admin chat users across all 4 job tools, allowed for admin.
+    2. Explicit None optional numeric args in asmr_rerecord_segment keep original values without TypeError.
+    3. target_duration_min=inf in Mode A / Mode B returns clean JSON error (zero uncaught OverflowError).
+    4. Sparse repeating cue (duration=0.5s, repeat_interval=30s) on after_pause & span_segments cannot bypass dead-air validation.
+    """
+    # P2-4: Sparse repeating cues on 20s pauses leave 19.5s dead air -> MUST FAIL!
+    segs_20 = [
+        AsmrSegment(index=i, text_spoken=f"稀疏重复测试第 {i + 1} 句。", pause_after_sec=20.0)
+        for i in range(7)
+    ]
+    with pytest.raises(ValueError):
+        AsmrStoryboard(
+            title="稀疏重复after_pause不得穿透死寂检验",
+            segments=segs_20,
+            foley_cues=[
+                FoleyCueSpec(
+                    asset_id="cc0_mouth_lip_pop",
+                    anchor_segment_index=i,
+                    anchor_phase="after_pause",
+                    offset_sec=0.0,
+                    duration_sec=0.5,
+                    repeat_pattern="rhythmic",
+                    repeat_interval_sec=30.0,
+                )
+                for i in range(6)
+            ],
+        )
+
+    with pytest.raises(ValueError):
+        AsmrStoryboard(
+            title="稀疏重复span_segments不得穿透死寂检验",
+            segments=segs_20,
+            foley_cues=[
+                FoleyCueSpec(
+                    asset_id="cc0_mouth_lip_pop",
+                    anchor_segment_index=0,
+                    span_end_segment_index=6,
+                    anchor_phase="span_segments",
+                    offset_sec=0.0,
+                    duration_sec=0.5,
+                    repeat_pattern="rhythmic",
+                    repeat_interval_sec=30.0,
+                )
+            ],
+        )
+
+    async def _run() -> None:
+        tts_dir = tmp_path / "tts_r2"
+        tts_dir.mkdir(parents=True, exist_ok=True)
+        tts = _CountingTtsProvider(tts_dir)
+        llm = _StubScriptLlmProvider(['[{"text_spoken":"ok","pause_after_sec":1.0}]'])
+        ctx = _StubContext(tts_provider=tts, llm_provider=llm)
+        ev_stranger = _make_event_with_role("stranger_999", is_admin=False)
+        ev_admin = _make_event_with_role("admin_boss", is_admin=True)
+
+        plugin = plugin_main.AsmrCompanionPlugin(
+            context=ctx,
+            config={
+                "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
+                "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
+            },
+            data_dir=tmp_path / "data_r2",
+            web_port=0,
+            start_embedded_server=False,
+        )
+        await plugin.initialize()
+        try:
+            # P1(R2): WebUI-created unowned job (owner_id="")
+            j_webui = await plugin.job_runner.submit_storyboard(
+                {
+                    "title": "管理端私密WebUI作品",
+                    "segments": [{"text_spoken": "仅管理员可查可推。", "pause_after_sec": 0.2}],
+                },
+                owner_id="",
+                session_umo="",
+                auto_deliver=False,
+            )
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_webui.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_webui.job_id):
+                    break
+                await asyncio.sleep(0.05)
+
+            ctx.sent.clear()
+            # Non-admin chat user MUST be denied across ALL 4 job tools!
+            for res_raw in (
+                await plugin.asmr_job_status(ev_stranger, job_id=j_webui.job_id),
+                await plugin.asmr_manage_job(ev_stranger, action="deliver", job_id=j_webui.job_id, send_script_md=True),
+                await plugin.asmr_manage_job(ev_stranger, action="cancel", job_id=j_webui.job_id),
+                await plugin.asmr_manage_job(ev_stranger, action="retry", job_id=j_webui.job_id),
+                await plugin.asmr_rerecord_segment(ev_stranger, job_id=j_webui.job_id, segment_index=0, text_spoken="越权"),
+                await plugin.asmr_regenerate_cover(ev_stranger, job_id=j_webui.job_id, visual_theme="minimal_clean"),
+            ):
+                parsed = json.loads(res_raw)
+                assert parsed["ok"] is False
+                assert "WebUI" in parsed["error"] or "无权" in parsed["error"]
+            assert ctx.sent == []
+
+            # Admin user IS allowed on WebUI job
+            st_ok = json.loads(await plugin.asmr_job_status(ev_admin, job_id=j_webui.job_id))
+            assert st_ok["ok"] is True
+
+            # P2(R2): Explicit None optional numeric args in asmr_rerecord_segment keep existing values!
+            rr_none = json.loads(
+                await plugin.asmr_rerecord_segment(
+                    ev_admin,
+                    job_id=j_webui.job_id,
+                    segment_index=0,
+                    emotion="gentle",
+                    pause_after_sec=None,  # type: ignore[arg-type]
+                    pan_start_deg=None,  # type: ignore[arg-type]
+                    pan_end_deg=None,  # type: ignore[arg-type]
+                    distance_m=None,  # type: ignore[arg-type]
+                    distance_end_m=None,  # type: ignore[arg-type]
+                    elevation_deg=None,  # type: ignore[arg-type]
+                    voice_gain_db=None,  # type: ignore[arg-type]
+                    text_spoken=None,  # type: ignore[arg-type]
+                    auto_deliver=False,
+                )
+            )
+            assert rr_none["ok"] is True, rr_none
+            for _ in range(150):
+                j = await plugin.job_store.get_job(j_webui.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_webui.job_id):
+                    break
+                await asyncio.sleep(0.05)
+            j_after = await plugin.job_store.get_job(j_webui.job_id)
+            assert j_after is not None
+            assert j_after.storyboard.segments[0].text_spoken == "仅管理员可查可推。"
+            assert j_after.storyboard.segments[0].emotion == "gentle"
+
+            # P2(R2): target_duration_min=inf returns clean JSON error (no uncaught OverflowError!)
+            r_inf_a = json.loads(
+                await plugin.asmr_create_video(
+                    ev_admin,
+                    theme="无限时长测试",
+                    target_duration_min=float("inf"),
+                    auto_deliver=False,
+                )
+            )
+            assert r_inf_a["ok"] is False
+            assert "有限" in r_inf_a["error"] or "target_duration_min" in r_inf_a["error"]
+
+            r_inf_b = json.loads(
+                await plugin.asmr_create_video(
+                    ev_admin,
+                    segments_json='[{"text_spoken":"测试"}]',
+                    target_duration_min=float("inf"),
+                    auto_deliver=False,
+                )
+            )
+            assert r_inf_b["ok"] is False
+        finally:
+            await plugin.terminate()
+
+    asyncio.run(_run())

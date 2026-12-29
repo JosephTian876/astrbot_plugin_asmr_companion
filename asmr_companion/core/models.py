@@ -1039,35 +1039,27 @@ class AsmrStoryboard:
                 if cue.anchor_segment_index != seg_idx:
                     continue
                 rel_start = float(cue.offset_sec)
-                if cue.duration_sec is not None:
-                    if cue.repeat_pattern in ("rhythmic", "organic_interval"):
-                        if cue.repeat_count is not None:
-                            span = max(
-                                cue.duration_sec,
-                                (cue.repeat_count - 1) * cue.repeat_interval_sec
-                                + cue.duration_sec,
-                            )
-                            rel_end = rel_start + span
-                        else:
-                            # Repeats until pause_end in render_foley_events_track
-                            rel_end = pause_sec
-                    else:
-                        rel_end = rel_start + float(cue.duration_sec)
-                else:
-                    if cue.repeat_pattern in ("rhythmic", "organic_interval"):
-                        if cue.repeat_count is not None:
-                            span = max(
-                                cue.repeat_interval_sec,
-                                cue.repeat_count * cue.repeat_interval_sec,
-                            )
-                            rel_end = rel_start + span
-                        else:
-                            rel_end = pause_sec
-                    else:
-                        # Single-shot after_pause without explicit duration_sec:
-                        # cap conservatively (matching soundscape playback without letting
-                        # an unbounded short click bypass dead-air validation).
-                        rel_end = rel_start + 4.0
+                if cue.repeat_pattern in ("rhythmic", "organic_interval"):
+                    interval = max(0.2, float(cue.repeat_interval_sec))
+                    unit_dur = (
+                        float(cue.duration_sec)
+                        if cue.duration_sec is not None
+                        else min(interval, 4.0)
+                    )
+                    max_reps = int(cue.repeat_count) if cue.repeat_count is not None else 512
+                    rep_limit = max(0, min(max_reps, 512))
+                    for k in range(rep_limit):
+                        t0 = rel_start + k * interval
+                        if t0 >= pause_sec:
+                            break
+                        t1 = t0 + unit_dur
+                        c_start = max(0.0, min(pause_sec, t0))
+                        c_end = max(0.0, min(pause_sec, t1))
+                        if c_end > c_start:
+                            intervals.append((c_start, c_end))
+                    continue
+                unit_dur = float(cue.duration_sec) if cue.duration_sec is not None else 4.0
+                rel_end = rel_start + unit_dur
             elif phase == "span_segments":
                 # In soundscape.py, repeat_pattern="once" plays only a single trigger at
                 # seg[start_idx].start_sec + offset_sec and does NOT repeat across every
@@ -1086,33 +1078,43 @@ class AsmrStoryboard:
                 )
                 if not (start_idx <= seg_idx < end_idx):
                     continue
-                rel_start = 0.0
-                if cue.repeat_count is not None:
-                    # Finite repeat_count: estimate remaining total playback span reaching pause seg_idx.
-                    unit_dur = (
-                        float(cue.duration_sec)
-                        if cue.duration_sec is not None
-                        else min(float(cue.repeat_interval_sec), 3.0)
+                interval = max(0.2, float(cue.repeat_interval_sec))
+                unit_dur = (
+                    float(cue.duration_sec)
+                    if cue.duration_sec is not None
+                    else min(interval, 4.0)
+                )
+                win_start = (
+                    sum(
+                        float(self.segments[k].pause_after_sec)
+                        for k in range(start_idx, seg_idx)
                     )
-                    total_span = max(
-                        unit_dur,
-                        max(0, int(cue.repeat_count) - 1) * float(cue.repeat_interval_sec)
-                        + unit_dur,
-                    )
-                    elapsed_before_pause = (
-                        sum(
-                            float(self.segments[k].pause_after_sec)
-                            for k in range(start_idx, seg_idx)
-                        )
-                        + (seg_idx - start_idx + 1) * 2.0
-                        + max(0.0, float(cue.offset_sec))
-                    )
-                    rem_span = total_span - elapsed_before_pause
-                    if rem_span <= 0.0:
-                        continue
-                    rel_end = min(pause_sec, rem_span)
-                else:
-                    rel_end = pause_sec
+                    + (seg_idx - start_idx + 1) * 2.0
+                )
+                win_end = win_start + pause_sec
+                cue_start = max(0.0, float(cue.offset_sec))
+                first_k = 0
+                if win_start > cue_start + unit_dur:
+                    first_k = int((win_start - cue_start - unit_dur) // interval)
+                max_k = (
+                    int(cue.repeat_count)
+                    if cue.repeat_count is not None
+                    else first_k + 512
+                )
+                k = max(0, first_k)
+                iters = 0
+                while k < max_k and iters < 512:
+                    t0 = cue_start + k * interval
+                    if t0 >= win_end:
+                        break
+                    t1 = t0 + unit_dur
+                    c_start = max(0.0, min(pause_sec, t0 - win_start))
+                    c_end = max(0.0, min(pause_sec, t1 - win_start))
+                    if c_end > c_start:
+                        intervals.append((c_start, c_end))
+                    k += 1
+                    iters += 1
+                continue
             elif phase == "before":
                 if cue.anchor_segment_index != seg_idx + 1:
                     continue

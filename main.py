@@ -180,6 +180,15 @@ def _safe_is_admin(event: Any) -> bool:
     return False
 
 
+def _coerce_opt_float(val: Any, default: float) -> float:
+    """Coerce an optional numeric tool argument, mapping None/blank to ``default``."""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, str) and not val.strip():
+        return default
+    return float(val)
+
+
 _SEGMENTS_KEY_ARRAY_RE = re.compile(r'"segments"\s*:\s*\[', re.IGNORECASE)
 
 
@@ -1155,6 +1164,10 @@ class AsmrCompanionPlugin(Star):
                 )
             try:
                 duration_val = float(eff_duration_raw)
+                if not math.isfinite(duration_val) or duration_val <= 0.0:
+                    raise ValueError(
+                        f"target_duration_min 必须为大于 0 的有限数值，收到 {eff_duration_raw!r}"
+                    )
                 act_cnt = int(act_count or 0)
                 job = await self.job_runner.submit_delegated_script_job(
                     theme=clean_theme,
@@ -1173,7 +1186,14 @@ class AsmrCompanionPlugin(Star):
                     session_umo=session_umo,
                     auto_deliver=bool(auto_deliver),
                 )
-            except (PluginDisabledError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            except (
+                PluginDisabledError,
+                ValueError,
+                TypeError,
+                KeyError,
+                RuntimeError,
+                OverflowError,
+            ) as exc:
                 return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
             ds_meta = (
@@ -1313,6 +1333,10 @@ class AsmrCompanionPlugin(Star):
 
         try:
             duration_val = float(eff_duration_raw)
+            if not math.isfinite(duration_val) or duration_val <= 0.0:
+                raise ValueError(
+                    f"target_duration_min 必须为大于 0 的有限数值，收到 {eff_duration_raw!r}"
+                )
             sb_payload: dict[str, Any] = {
                 "title": eff_title,
                 "preset_id": eff_preset_id,
@@ -1341,7 +1365,14 @@ class AsmrCompanionPlugin(Star):
                 session_umo=session_umo,
                 auto_deliver=bool(auto_deliver),
             )
-        except (PluginDisabledError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        except (
+            PluginDisabledError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+            OverflowError,
+        ) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
         resp_payload: dict[str, Any] = {
@@ -1365,17 +1396,24 @@ class AsmrCompanionPlugin(Star):
     async def _authorize_job_access(
         self, event: Any, job_id: str
     ) -> tuple[Any | None, str | None]:
-        """Verify caller owns ``job_id`` or is admin whenever the job carries an ``owner_id``."""
+        """Verify caller owns ``job_id`` or is admin; unowned WebUI jobs require admin."""
         await self.job_store.initialize()
         job = await self.job_store.get_job(job_id)
         if job is None:
             return None, None
         caller_owner_id, _ = _event_identity(event)
-        if job.owner_id and caller_owner_id != job.owner_id and not _safe_is_admin(event):
-            return (
-                None,
-                f"无权操作或查看任务 {job_id}：该任务归属其他用户，仅任务创建者或管理员可操作。",
-            )
+        if not _safe_is_admin(event):
+            if not job.owner_id:
+                if event is not None:
+                    return (
+                        None,
+                        f"无权操作或查看任务 {job_id}：该任务由管理端 WebUI 创建，仅管理员可操作。",
+                    )
+            elif caller_owner_id != job.owner_id:
+                return (
+                    None,
+                    f"无权操作或查看任务 {job_id}：该任务归属其他用户，仅任务创建者或管理员可操作。",
+                )
         return job, None
 
     @filter.llm_tool(name="asmr_job_status")
@@ -1653,23 +1691,27 @@ class AsmrCompanionPlugin(Star):
                         {"ok": False, "error": "segment_index 必须为 >= 0 的整数"},
                         ensure_ascii=False,
                     )
-                pause_val = float(pause_after_sec)
-                pan_s_val = float(pan_start_deg)
-                pan_e_val = float(pan_end_deg)
-                dist_val = float(distance_m)
-                dist_e_val = float(distance_end_m)
-                elev_val = float(elevation_deg)
-                gain_val = float(voice_gain_db)
+                pause_val = _coerce_opt_float(pause_after_sec, -1.0)
+                pan_s_val = _coerce_opt_float(pan_start_deg, 999.0)
+                pan_e_val = _coerce_opt_float(pan_end_deg, 999.0)
+                dist_val = _coerce_opt_float(distance_m, -1.0)
+                dist_e_val = _coerce_opt_float(distance_end_m, -1.0)
+                elev_val = _coerce_opt_float(elevation_deg, 999.0)
+                gain_val = _coerce_opt_float(voice_gain_db, 999.0)
 
                 job = await self.job_runner.rerecord_segment(
                     clean_id,
                     seg_idx,
-                    text_spoken=text_spoken if str(text_spoken).strip() else None,
+                    text_spoken=str(text_spoken) if (text_spoken is not None and str(text_spoken).strip()) else None,
                     text_subtitle_primary=(
-                        text_subtitle_primary if str(text_subtitle_primary).strip() else None
+                        str(text_subtitle_primary)
+                        if (text_subtitle_primary is not None and str(text_subtitle_primary).strip())
+                        else None
                     ),
                     text_subtitle_secondary=(
-                        text_subtitle_secondary if str(text_subtitle_secondary).strip() else None
+                        str(text_subtitle_secondary)
+                        if (text_subtitle_secondary is not None and str(text_subtitle_secondary).strip())
+                        else None
                     ),
                     pause_after_sec=pause_val if pause_val >= 0.0 else None,
                     pan_start_deg=pan_s_val if abs(pan_s_val) < 900.0 else None,
@@ -1725,6 +1767,8 @@ class AsmrCompanionPlugin(Star):
             IndexError,
             ValueError,
             TypeError,
+            RuntimeError,
+            OverflowError,
             json.JSONDecodeError,
         ) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)

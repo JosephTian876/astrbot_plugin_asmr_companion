@@ -2263,6 +2263,69 @@ async function run() {
     console.log("[PASS] Suite 7: Sandboxed AstrBotPluginView Bridge (V1 + V2 assets + Remote Tailscale :6185 media-token video/audio + 0 loopback probes + 4-state clear_secrets + 0 raw fetch + 0 raw EventSource)");
 
     // =========================================================================
+    // 8b. Standalone Gallery Zero-Flicker Check (rotating ?sig=&exp= preserves DOM & <img> identity)
+    // =========================================================================
+    await page.click('.nav-item[data-view="gallery"]');
+    const galleryStable = await page.evaluate(async () => {
+      const origFetch = window.fetch.bind(window);
+      let tick = 0;
+      window.fetch = async (input, init) => {
+        const u = String(typeof input === "string" ? input : input?.url || "");
+        if (u.includes("/api/jobs")) {
+          tick += 1;
+          const payload = {
+            ok: true,
+            data: {
+              jobs: [
+                {
+                  job_id: "asmr_sig_flicker_1",
+                  status: "completed",
+                  title: "旋转签名零闪烁作品",
+                  preset_id: "sleep_whisper",
+                  updated_at: 1798000000,
+                  storyboard: { title: "旋转签名零闪烁作品", preset_id: "sleep_whisper", target_duration_min: 10, segments: [{ index: 0, text_spoken: "晚安。" }] },
+                  outputs: { thumbnail: "thumb.jpg", mp4: "out.mp4" },
+                  metrics: { duration_sec: 120, cover_source: "cep_role_cover" },
+                  signed_media_urls: {
+                    thumbnail: `/api/jobs/asmr_sig_flicker_1/media/thumbnail?sig=sig_${tick}&exp=${1800000000 + tick}`,
+                    mp4: `/api/jobs/asmr_sig_flicker_1/media/mp4?sig=mp4_${tick}&exp=${1800000000 + tick}`,
+                  },
+                },
+              ],
+              total: 1,
+            },
+          };
+          return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return origFetch(input, init);
+      };
+      try {
+        await window.AsmrStudioApp.reloadJobs();
+        const cardBefore = document.querySelector('#galleryGrid [data-job-card="asmr_sig_flicker_1"]');
+        const imgBefore = cardBefore?.querySelector("img[data-cover-job]");
+        const videoBefore = document.querySelector("#theaterMediaWrap video");
+        await window.AsmrStudioApp.reloadJobs();
+        const cardAfter = document.querySelector('#galleryGrid [data-job-card="asmr_sig_flicker_1"]');
+        const imgAfter = cardAfter?.querySelector("img[data-cover-job]");
+        const videoAfter = document.querySelector("#theaterMediaWrap video");
+        return {
+          hasNodes: Boolean(cardBefore && imgBefore && videoBefore),
+          sameCard: cardBefore === cardAfter,
+          sameImg: imgBefore === imgAfter,
+          sameVideo: videoBefore === videoAfter,
+          ticks: tick,
+        };
+      } finally {
+        window.fetch = origFetch;
+      }
+    });
+    assert.equal(galleryStable.hasNodes, true, "Expected gallery card, cover img & theater video to mount");
+    assert.equal(galleryStable.sameCard, true, "Rotating ?sig=&exp= must preserve <article> DOM reference (zero flicker)");
+    assert.equal(galleryStable.sameImg, true, "Rotating ?sig=&exp= must preserve cover <img> DOM reference (zero flicker)");
+    assert.equal(galleryStable.sameVideo, true, "Rotating ?sig=&exp= must preserve theater <video> DOM reference (zero flicker)");
+    console.log("[PASS] Suite 8: Standalone Gallery & Theater Zero-Flicker verified (rotating ?sig=&exp= keeps <article>, <img> & <video> DOM identity ===)");
+
+    // =========================================================================
     // 9. Zero Console Errors & Zero Uncaught Page Errors
     // =========================================================================
     assert.deepEqual(consoleErrors, [], `Console errors encountered: ${JSON.stringify(consoleErrors)}`);

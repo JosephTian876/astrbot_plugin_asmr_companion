@@ -998,6 +998,21 @@
     return "pill-accent";
   }
 
+  function normalizeThumbSig(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    if (raw.startsWith("data:") || raw.startsWith("blob:")) return raw.slice(0, 48);
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      parsed.searchParams.delete("sig");
+      parsed.searchParams.delete("exp");
+      parsed.searchParams.delete("token");
+      return `${parsed.pathname}${parsed.search}`;
+    } catch (_) {
+      return raw.split("?")[0];
+    }
+  }
+
   function renderGallery() {
     const grid = $("#galleryGrid");
     const empty = $("#galleryEmpty");
@@ -1071,7 +1086,7 @@
           roleName,
           hasThumb,
           thumbKind,
-          thumbSrc,
+          normalizeThumbSig(thumbSrc),
           isCoverFallback,
           job.metrics?.cover_source || "",
           job.updated_at || "",
@@ -1080,6 +1095,12 @@
         const prevEl = existingById.get(jid);
         if (prevEl && prevEl.dataset.cardSig === cardSig) {
           prevEl.classList.toggle("is-selected", selected);
+          if (thumbSrc) {
+            const prevImg = prevEl.querySelector("img[data-cover-job]");
+            if (prevImg && !prevImg.getAttribute("src")) {
+              prevImg.setAttribute("src", thumbSrc);
+            }
+          }
           desiredNodes.push(prevEl);
           return;
         }
@@ -1259,13 +1280,13 @@
 
     if (!job) {
       theater.hidden = true;
+      delete mediaWrap.dataset.theaterMediaSig;
+      revokeTheaterBlobUrl();
       return;
     }
 
     state.selectedJobId = job.job_id;
     theater.hidden = false;
-    const renderSeq = ++state.theaterRenderSeq;
-    revokeTheaterBlobUrl();
 
     const hasMp4 = Boolean(job.outputs?.mp4 || job.signed_media_urls?.mp4 || job.media_urls?.mp4);
     const hasAudio = Boolean(
@@ -1282,130 +1303,149 @@
       : ((job.outputs?.cover || job.signed_media_urls?.cover || job.media_urls?.cover) ? "cover" : "");
 
     const inBridge = Boolean(getPluginBridge());
+    const theaterMediaSig = JSON.stringify([
+      job.job_id,
+      job.status,
+      inBridge,
+      hasMp4,
+      hasAudio,
+      audioKind,
+      posterKind,
+      job.metrics?.cover_source || "",
+      job.updated_at || "",
+      !hasMp4 && !hasAudio ? Math.round(job.progress?.progress_percent || 0) : -1,
+      !hasMp4 && !hasAudio ? (job.progress?.message || "") : "",
+    ]);
 
-    const showFallbackCard = (msg) => {
-      if (state.theaterRenderSeq !== renderSeq) return;
-      mediaWrap.innerHTML = `
-        <div class="theater-audio-cover">
-          <div>
-            <span class="pill pill-accent">48 kHz 双耳沉浸成品</span>
-            <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
-          </div>
-          <p style="font-size:13px;opacity:0.9;">${esc(msg || "当前成品已就绪，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。")}</p>
-        </div>
-      `;
-    };
+    if (mediaWrap.dataset.theaterMediaSig !== theaterMediaSig || mediaWrap.children.length === 0) {
+      mediaWrap.dataset.theaterMediaSig = theaterMediaSig;
+      const renderSeq = ++state.theaterRenderSeq;
+      revokeTheaterBlobUrl();
 
-    const mountPlayer = (srcUrl, { isVideo, posterUrl = "", onPlaybackError = null }) => {
-      if (state.theaterRenderSeq !== renderSeq) return;
-      if (isVideo) {
-        mediaWrap.innerHTML = `
-          <video controls playsinline preload="metadata" ${posterUrl ? `poster="${esc(posterUrl)}"` : ""}>
-            <source src="${esc(srcUrl)}" type="video/mp4">
-            当前浏览器不支持内联视频播放，请点击下方或操作栏中的「下载成品」。
-          </video>
-        `;
-        const mediaEl = mediaWrap.querySelector("video");
-        if (mediaEl && typeof onPlaybackError === "function") {
-          mediaEl.addEventListener("error", onPlaybackError, { once: true });
-          mediaEl.querySelector("source")?.addEventListener("error", onPlaybackError, { once: true });
-        }
-      } else {
+      const showFallbackCard = (msg) => {
+        if (state.theaterRenderSeq !== renderSeq) return;
         mediaWrap.innerHTML = `
           <div class="theater-audio-cover">
             <div>
-              <span class="pill pill-accent">48 kHz 双耳纯享音频</span>
+              <span class="pill pill-accent">48 kHz 双耳沉浸成品</span>
               <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
             </div>
-            <audio controls preload="metadata" src="${esc(srcUrl)}"></audio>
+            <p style="font-size:13px;opacity:0.9;">${esc(msg || "当前成品已就绪，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。")}</p>
           </div>
         `;
-        const mediaEl = mediaWrap.querySelector("audio");
-        if (mediaEl && typeof onPlaybackError === "function") {
-          mediaEl.addEventListener("error", onPlaybackError, { once: true });
-        }
-      }
-    };
+      };
 
-    if (inBridge && (hasMp4 || hasAudio)) {
-      const targetKind = hasMp4 ? "video" : "audio";
-      const dataKind = hasMp4 ? "mp4" : audioKind;
-      mediaWrap.innerHTML = `
-        <div class="theater-audio-cover">
-          <div>
-            <span class="pill pill-accent">正在载入安全流媒体…</span>
-            <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
-          </div>
-          <p style="font-size:13px;opacity:0.9;">正在签发短期流媒体播放通道，支持任意设备直接播放与进度拖动。</p>
-        </div>
-      `;
-
-      (async () => {
-        const [mediaTok, posterTok] = await Promise.all([
-          requestJobMediaToken(job.job_id, targetKind),
-          posterKind ? requestJobMediaToken(job.job_id, posterKind) : Promise.resolve(null),
-        ]);
+      const mountPlayer = (srcUrl, { isVideo, posterUrl = "", onPlaybackError = null }) => {
         if (state.theaterRenderSeq !== renderSeq) return;
-
-        let posterUrl = posterTok?.url || (posterKind ? state.mediaDataCache.get(`${job.job_id}:${posterKind}`) || "" : "");
-        if (!posterUrl && posterKind) {
-          try {
-            const pRes = await apiRequest("GET", `/api/jobs/${encodeURIComponent(job.job_id)}/media-data/${encodeURIComponent(posterKind)}`);
-            if (pRes?.data_base64) {
-              posterUrl = `data:${pRes.content_type || "image/png"};base64,${pRes.data_base64}`;
-              state.mediaDataCache.set(`${job.job_id}:${posterKind}`, posterUrl);
-            }
-          } catch (_) {}
-        }
-        if (state.theaterRenderSeq !== renderSeq) return;
-
-        const tryTier2Fallback = async () => {
-          if (state.theaterRenderSeq !== renderSeq) return;
-          const blobRes = await fetchJobMediaBlobFallback(job.job_id, dataKind);
-          if (state.theaterRenderSeq !== renderSeq) {
-            if (blobRes?.url) try { URL.revokeObjectURL(blobRes.url); } catch (_) {}
-            return;
+        if (isVideo) {
+          mediaWrap.innerHTML = `
+            <video controls playsinline preload="metadata" ${posterUrl ? `poster="${esc(posterUrl)}"` : ""}>
+              <source src="${esc(srcUrl)}" type="video/mp4">
+              当前浏览器不支持内联视频播放，请点击下方或操作栏中的「下载成品」。
+            </video>
+          `;
+          const mediaEl = mediaWrap.querySelector("video");
+          if (mediaEl && typeof onPlaybackError === "function") {
+            mediaEl.addEventListener("error", onPlaybackError, { once: true });
+            mediaEl.querySelector("source")?.addEventListener("error", onPlaybackError, { once: true });
           }
-          if (blobRes?.url) {
-            state.theaterBlobUrl = blobRes.url;
-            mountPlayer(blobRes.url, {
+        } else {
+          mediaWrap.innerHTML = `
+            <div class="theater-audio-cover">
+              <div>
+                <span class="pill pill-accent">48 kHz 双耳纯享音频</span>
+                <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
+              </div>
+              <audio controls preload="metadata" src="${esc(srcUrl)}"></audio>
+            </div>
+          `;
+          const mediaEl = mediaWrap.querySelector("audio");
+          if (mediaEl && typeof onPlaybackError === "function") {
+            mediaEl.addEventListener("error", onPlaybackError, { once: true });
+          }
+        }
+      };
+
+      if (inBridge && (hasMp4 || hasAudio)) {
+        const targetKind = hasMp4 ? "video" : "audio";
+        const dataKind = hasMp4 ? "mp4" : audioKind;
+        mediaWrap.innerHTML = `
+          <div class="theater-audio-cover">
+            <div>
+              <span class="pill pill-accent">正在载入安全流媒体…</span>
+              <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
+            </div>
+            <p style="font-size:13px;opacity:0.9;">正在签发短期流媒体播放通道，支持任意设备直接播放与进度拖动。</p>
+          </div>
+        `;
+
+        (async () => {
+          const [mediaTok, posterTok] = await Promise.all([
+            requestJobMediaToken(job.job_id, targetKind),
+            posterKind ? requestJobMediaToken(job.job_id, posterKind) : Promise.resolve(null),
+          ]);
+          if (state.theaterRenderSeq !== renderSeq) return;
+
+          let posterUrl = posterTok?.url || (posterKind ? state.mediaDataCache.get(`${job.job_id}:${posterKind}`) || "" : "");
+          if (!posterUrl && posterKind) {
+            try {
+              const pRes = await apiRequest("GET", `/api/jobs/${encodeURIComponent(job.job_id)}/media-data/${encodeURIComponent(posterKind)}`);
+              if (pRes?.data_base64) {
+                posterUrl = `data:${pRes.content_type || "image/png"};base64,${pRes.data_base64}`;
+                state.mediaDataCache.set(`${job.job_id}:${posterKind}`, posterUrl);
+              }
+            } catch (_) {}
+          }
+          if (state.theaterRenderSeq !== renderSeq) return;
+
+          const tryTier2Fallback = async () => {
+            if (state.theaterRenderSeq !== renderSeq) return;
+            const blobRes = await fetchJobMediaBlobFallback(job.job_id, dataKind);
+            if (state.theaterRenderSeq !== renderSeq) {
+              if (blobRes?.url) try { URL.revokeObjectURL(blobRes.url); } catch (_) {}
+              return;
+            }
+            if (blobRes?.url) {
+              state.theaterBlobUrl = blobRes.url;
+              mountPlayer(blobRes.url, {
+                isVideo: hasMp4,
+                posterUrl,
+                onPlaybackError: () => showFallbackCard("当前浏览器未能解码此流媒体，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。"),
+              });
+              return;
+            }
+            showFallbackCard("当前成品已就绪，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。");
+          };
+
+          if (mediaTok?.url) {
+            mountPlayer(mediaTok.url, {
               isVideo: hasMp4,
               posterUrl,
-              onPlaybackError: () => showFallbackCard("当前浏览器未能解码此流媒体，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。"),
+              onPlaybackError: () => { tryTier2Fallback(); },
             });
-            return;
+          } else {
+            await tryTier2Fallback();
           }
-          showFallbackCard("当前成品已就绪，请点击下方或操作栏中的「下载成品」或「发送到 QQ」。");
-        };
-
-        if (mediaTok?.url) {
-          mountPlayer(mediaTok.url, {
-            isVideo: hasMp4,
-            posterUrl,
-            onPlaybackError: () => { tryTier2Fallback(); },
-          });
-        } else {
-          await tryTier2Fallback();
-        }
-      })();
-    } else if (hasMp4) {
-      const mp4Url = jobMediaUrl(job, "mp4");
-      const posterUrl = posterKind ? jobMediaUrl(job, posterKind) : "";
-      mountPlayer(mp4Url, { isVideo: true, posterUrl });
-    } else if (hasAudio) {
-      const audioUrl = jobMediaUrl(job, audioKind);
-      mountPlayer(audioUrl, { isVideo: false });
-    } else {
-      const pct = Math.round(job.progress?.progress_percent || 0);
-      mediaWrap.innerHTML = `
-        <div class="theater-audio-cover">
-          <div>
-            <span class="pill pill-accent">${esc(STAGE_LABELS[job.status] || job.status)}</span>
-            <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
+        })();
+      } else if (hasMp4) {
+        const mp4Url = jobMediaUrl(job, "mp4");
+        const posterUrl = posterKind ? jobMediaUrl(job, posterKind) : "";
+        mountPlayer(mp4Url, { isVideo: true, posterUrl });
+      } else if (hasAudio) {
+        const audioUrl = jobMediaUrl(job, audioKind);
+        mountPlayer(audioUrl, { isVideo: false });
+      } else {
+        const pct = Math.round(job.progress?.progress_percent || 0);
+        mediaWrap.innerHTML = `
+          <div class="theater-audio-cover">
+            <div>
+              <span class="pill pill-accent">${esc(STAGE_LABELS[job.status] || job.status)}</span>
+              <h3 style="margin-top:10px;color:var(--t-stage-text);">${esc(job.title)}</h3>
+            </div>
+            <p style="font-size:13px;opacity:0.9;">${esc(job.progress?.message || `当前进度 ${pct}%，成品就绪后可在此直接播放`)}</p>
           </div>
-          <p style="font-size:13px;opacity:0.9;">${esc(job.progress?.message || `当前进度 ${pct}%，成品就绪后可在此直接播放`)}</p>
-        </div>
-      `;
+        `;
+      }
     }
 
     const badges = $("#theaterBadges");

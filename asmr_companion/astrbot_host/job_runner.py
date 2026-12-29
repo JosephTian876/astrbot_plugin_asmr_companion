@@ -15,6 +15,7 @@ import asyncio
 import inspect
 import io
 import json
+import math
 import os
 import re
 import time
@@ -300,7 +301,12 @@ def _plan_acts_for_duration(
     act_count: int = 0,
 ) -> list[tuple[str, int]]:
     """Plan balanced multi-act segment budgets for long-form ASMR scripting."""
-    eff_dur = max(1.0, float(target_duration_min))
+    raw_dur = float(target_duration_min)
+    if not math.isfinite(raw_dur) or raw_dur <= 0.0:
+        raise ValueError(
+            f"target_duration_min 必须为大于 0 的有限数值，收到 {target_duration_min!r}"
+        )
+    eff_dur = max(1.0, raw_dur)
     # ~5.6 spoken lines/min (~10.7s/line including natural 1.2-2.0s pauses)
     est_total = max(6, int(round(eff_dur * 5.6)))
     if act_count and int(act_count) > 0:
@@ -1042,7 +1048,7 @@ class AsmrJobRunner:
             raise RuntimeError("当前未连接可用的剧本 LLM 通道，请直接传入 segments_json 或 acts_json。")
 
         eff_dur = float(target_duration_min)
-        if eff_dur != eff_dur or eff_dur <= 0.0:
+        if not math.isfinite(eff_dur) or eff_dur <= 0.0:
             raise ValueError(f"target_duration_min 必须为大于 0 的有限数值，收到 {target_duration_min!r}")
 
         own_reservation = False
