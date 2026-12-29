@@ -1281,3 +1281,283 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
             await plugin.terminate()
 
     asyncio.run(_run())
+
+
+def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api_cues(
+    tmp_path: Path,
+) -> None:
+    """Wave 3 Round 3 regressions:
+    1. P1: asmr_job_status(job_id="") fails closed for non-admin with empty owner_id.
+    2. P2: edits_json blank strings preserve whisper/emotion/numeric fields; bool segment_index rejected.
+    3. P2: cancel_job never clobbers a concurrently restarted task and emits no duplicate cancelled SSE.
+    4. P3: span_segments repeating cue enforces global 512 trigger cap; web_api accepts string delivery_cues.
+    """
+    from asmr_companion.astrbot_host.job_runner import _apply_segment_patch
+
+    # P2-1: _apply_segment_patch blank string must preserve voice_style="whisper" & numeric fields
+    orig_seg = AsmrSegment(
+        index=0,
+        text_spoken="そっと囁くよ。",
+        text_subtitle_primary="そっと囁くよ。",
+        text_subtitle_secondary="轻轻贴耳低语。",
+        pause_after_sec=2.8,
+        pan_start_deg=-65.0,
+        pan_end_deg=-40.0,
+        distance_m=0.14,
+        elevation_deg=5.0,
+        emotion="gentle",
+        voice_style="whisper",
+        delivery_cues=["sigh"],
+        voice_gain_db=-1.5,
+    )
+    patched = _apply_segment_patch(
+        orig_seg,
+        {
+            "pan_start_deg": -75.0,
+            "voice_style": "",
+            "emotion": "   ",
+            "text_spoken": "",
+            "pause_after_sec": "",
+            "distance_m": "",
+            "voice_gain_db": "",
+        },
+    )
+    assert patched.pan_start_deg == -75.0
+    assert patched.voice_style == "whisper"
+    assert patched.emotion == "gentle"
+    assert patched.text_spoken == "そっと囁くよ。"
+    assert patched.pause_after_sec == 2.8
+    assert patched.distance_m == 0.14
+    assert patched.voice_gain_db == -1.5
+    assert patched.delivery_cues == ["sigh"]
+
+    # P3-1: span_segments with repeat_count=None enforces global 512 trigger cap (matching soundscape.py)
+    # 520 segments × ~4.0s = ~2080s; cue repeats every 1.0s (512 triggers cover up to t=512s only).
+    far_segs = [
+        AsmrSegment(
+            index=i,
+            text_spoken=f"句{i}。",
+            pause_after_sec=(12.0 if i == 515 else 2.0),
+        )
+        for i in range(520)
+    ]
+    sb_cap = AsmrStoryboard(
+        title="上限校验",
+        preset_id="sleep_whisper",
+        target_duration_min=35.0,
+        segments=far_segs,
+        foley_cues=[
+            FoleyCueSpec(
+                asset_id="cc0_mouth_lip_pop",
+                anchor_phase="span_segments",
+                anchor_segment_index=0,
+                span_end_segment_index=519,
+                duration_sec=1.0,
+                repeat_pattern="rhythmic",
+                repeat_interval_sec=1.0,
+                repeat_count=None,
+            )
+        ],
+    )
+    # Segment 515 lies far beyond trigger k=512 (t ~ 512s < win_start ~ 2060s), so its 12s pause is uncovered
+    assert sb_cap.effective_inter_sentence_pauses()[515] >= 11.9
+
+    async def _run() -> None:
+        tts_dir = tmp_path / "tts_r3"
+        tts_dir.mkdir(parents=True, exist_ok=True)
+        tts = _CountingTtsProvider(tts_dir)
+        llm = _StubScriptLlmProvider(['[{"text_spoken":"ok","pause_after_sec":1.0}]'])
+        ctx = _StubContext(tts_provider=tts, llm_provider=llm)
+        plugin = plugin_main.AsmrCompanionPlugin(
+            context=ctx,
+            config={
+                "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
+                "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
+            },
+            data_dir=tmp_path / "data_r3",
+            web_port=0,
+            start_embedded_server=False,
+        )
+        await plugin.initialize()
+        try:
+            # Seed both a WebUI unowned job and another user's private job
+            j_webui = await plugin.job_runner.submit_storyboard(
+                {
+                    "title": "管理端私密作品",
+                    "segments": [{"text_spoken": "仅管理员可见。", "pause_after_sec": 0.2}],
+                },
+                owner_id="",
+                session_umo="",
+                auto_deliver=False,
+            )
+            j_other = await plugin.job_runner.submit_storyboard(
+                {
+                    "title": "用户A私密作品",
+                    "segments": [{"text_spoken": "用户A可见。", "pause_after_sec": 0.2}],
+                },
+                owner_id="user_a",
+                session_umo="qq:private:user_a",
+                auto_deliver=False,
+            )
+            for jid in (j_webui.job_id, j_other.job_id):
+                for _ in range(120):
+                    j = await plugin.job_store.get_job(jid)
+                    if j and j.status == "completed" and not plugin.job_runner.is_job_active(jid):
+                        break
+                    await asyncio.sleep(0.05)
+
+            # P1(R3): Non-admin with empty sender_id calling asmr_job_status(job_id="") must fail closed
+            ev_anon = _make_event_with_role("", is_admin=False)
+            r_anon_list = json.loads(await plugin.asmr_job_status(ev_anon, job_id=""))
+            assert r_anon_list["ok"] is True
+            assert r_anon_list["jobs"] == []
+
+            # Admin with empty sender_id still sees all jobs
+            ev_admin_empty = _make_event_with_role("", is_admin=True)
+            r_admin_list = json.loads(await plugin.asmr_job_status(ev_admin_empty, job_id=""))
+            assert r_admin_list["ok"] is True
+            assert len(r_admin_list["jobs"]) >= 2
+
+            # P2-1(R3): Single-segment mode rejects bool segment_index=True
+            ev_admin = _make_event_with_role("admin_1", is_admin=True)
+            r_bool = json.loads(
+                await plugin.asmr_rerecord_segment(
+                    ev_admin,
+                    job_id=j_webui.job_id,
+                    segment_index=True,
+                    pan_start_deg=-60.0,
+                )
+            )
+            assert r_bool["ok"] is False
+            assert "布尔" in r_bool["error"] or "整数" in r_bool["error"]
+
+            # P3-2(R3): web_api accepts comma-separated string & "clear" for delivery_cues
+            res_api = await plugin.web_router.handle_rerecord_segment(
+                j_webui.job_id,
+                0,
+                {"delivery_cues": "sigh,breath"},
+            )
+            assert res_api.status == 202
+            for _ in range(120):
+                j = await plugin.job_store.get_job(j_webui.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_webui.job_id):
+                    break
+                await asyncio.sleep(0.05)
+            j_cued = await plugin.job_store.get_job(j_webui.job_id)
+            assert j_cued is not None
+            assert j_cued.storyboard.segments[0].delivery_cues == ["sigh", "breath"]
+
+            res_clear = await plugin.web_router.handle_rerecord_segment(
+                j_webui.job_id,
+                0,
+                {"delivery_cues": "clear"},
+            )
+            assert res_clear.status == 202
+            for _ in range(120):
+                j = await plugin.job_store.get_job(j_webui.job_id)
+                if j and j.status == "completed" and not plugin.job_runner.is_job_active(j_webui.job_id):
+                    break
+                await asyncio.sleep(0.05)
+            j_cleared = await plugin.job_store.get_job(j_webui.job_id)
+            assert j_cleared is not None
+            assert j_cleared.storyboard.segments[0].delivery_cues == []
+
+            # P2-2(R3): cancel_job concurrency race guard + zero duplicate cancelled SSE
+            from asmr_companion.core.models import AsmrJob, RenderProgress
+
+            runner = plugin.job_runner
+            sb_race = AsmrStoryboard(
+                title="并发竞态作品",
+                segments=[AsmrSegment(index=0, text_spoken="测试。", pause_after_sec=0.2)],
+            )
+            j_race = await plugin.job_store.create_job(
+                AsmrJob(
+                    job_id="asmr_race_r3",
+                    storyboard=sb_race,
+                    status="rendering",
+                    owner_id="admin_1",
+                    session_umo="",
+                )
+            )
+            # Simulate old task winding down while a brand-new restarted task takes over _tasks[job_id]
+            new_task = asyncio.create_task(asyncio.sleep(10.0))
+            race_cancel_ev = asyncio.Event()
+
+            async def _old_worker() -> None:
+                await race_cancel_ev.wait()
+                runner._tasks[j_race.job_id] = new_task
+                await plugin.job_store.update_job_progress(
+                    j_race.job_id,
+                    RenderProgress(
+                        job_id=j_race.job_id,
+                        stage="queued",
+                        progress_percent=0.0,
+                        message="restarted",
+                    ),
+                    status="queued",
+                )
+
+            old_task = asyncio.create_task(_old_worker())
+            runner._tasks[j_race.job_id] = old_task
+            runner._running_job_ids.add(j_race.job_id)
+            runner._cancel_events[j_race.job_id] = race_cancel_ev
+            try:
+                res_race = await runner.cancel_job(j_race.job_id)
+                assert res_race.status == "queued"
+                db_after = await plugin.job_store.get_job(j_race.job_id)
+                assert db_after is not None and db_after.status == "queued"
+            finally:
+                new_task.cancel()
+                try:
+                    await new_task
+                except asyncio.CancelledError:
+                    pass
+                runner._running_job_ids.discard(j_race.job_id)
+                runner._tasks.pop(j_race.job_id, None)
+                runner._cancel_events.pop(j_race.job_id, None)
+
+            # Duplicate cancelled SSE guard: when worker already transitioned DB to cancelled, cancel_job emits 0 extra SSE
+            sb_dup = AsmrStoryboard(
+                title="单次取消SSE作品",
+                segments=[AsmrSegment(index=0, text_spoken="测试。", pause_after_sec=0.2)],
+            )
+            j_dup = await plugin.job_store.create_job(
+                AsmrJob(
+                    job_id="asmr_dup_sse_r3",
+                    storyboard=sb_dup,
+                    status="rendering",
+                    owner_id="admin_1",
+                    session_umo="",
+                )
+            )
+            sse_events: list[tuple[str, dict]] = []
+            orig_pub = runner._publish_sse
+            runner._publish_sse = lambda jid, ev, data: (
+                sse_events.append((ev, data)) if jid == j_dup.job_id else None,
+                orig_pub(jid, ev, data),
+            )[1]
+            dup_cancel_ev = asyncio.Event()
+
+            async def _worker_self_cancel() -> None:
+                await dup_cancel_ev.wait()
+                await plugin.job_store.cancel_job(j_dup.job_id, "任务已取消")
+                runner._publish_sse(j_dup.job_id, "cancelled", {"stage": "cancelled"})
+                runner._tasks.pop(j_dup.job_id, None)
+
+            t_dup = asyncio.create_task(_worker_self_cancel())
+            runner._tasks[j_dup.job_id] = t_dup
+            runner._running_job_ids.add(j_dup.job_id)
+            runner._cancel_events[j_dup.job_id] = dup_cancel_ev
+            try:
+                res_dup = await runner.cancel_job(j_dup.job_id)
+                assert res_dup.status == "cancelled"
+                cancelled_cnt = sum(1 for ev_name, _ in sse_events if ev_name == "cancelled")
+                assert cancelled_cnt == 1, f"Expected exactly 1 cancelled SSE, got {cancelled_cnt}"
+            finally:
+                runner._publish_sse = orig_pub
+                runner._running_job_ids.discard(j_dup.job_id)
+                runner._cancel_events.pop(j_dup.job_id, None)
+        finally:
+            await plugin.terminate()
+
+    asyncio.run(_run())

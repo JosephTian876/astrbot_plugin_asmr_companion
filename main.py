@@ -1466,7 +1466,13 @@ class AsmrCompanionPlugin(Star):
             )
 
         owner_id, _ = _event_identity(event)
-        jobs = await self.job_store.list_jobs(limit=5, owner_id=owner_id or None)
+        is_admin = _safe_is_admin(event)
+        if not owner_id and not is_admin and event is not None:
+            return json.dumps({"ok": True, "jobs": []}, ensure_ascii=False)
+        jobs = await self.job_store.list_jobs(
+            limit=5,
+            owner_id=None if (not owner_id and (is_admin or event is None)) else owner_id,
+        )
         return json.dumps(
             {
                 "ok": True,
@@ -1685,6 +1691,11 @@ class AsmrCompanionPlugin(Star):
                 )
                 primary_idx = modified_indices[0]
             else:
+                if isinstance(segment_index, bool):
+                    return json.dumps(
+                        {"ok": False, "error": "segment_index 必须为 >= 0 的整数，不能为布尔值"},
+                        ensure_ascii=False,
+                    )
                 seg_idx = int(segment_index)
                 if seg_idx < 0:
                     return json.dumps(

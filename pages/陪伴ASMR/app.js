@@ -1076,6 +1076,7 @@
           : "";
         const isCoverFallback = job.metrics?.cover_source === "procedural_fallback";
         const roleName = job.storyboard?.role_name || "";
+        const thumbSig = (inBridge && !usableSignedThumb) ? "" : normalizeThumbSig(thumbSrc);
         const cardSig = JSON.stringify([
           job.status || "",
           pct,
@@ -1086,7 +1087,7 @@
           roleName,
           hasThumb,
           thumbKind,
-          normalizeThumbSig(thumbSrc),
+          thumbSig,
           isCoverFallback,
           job.metrics?.cover_source || "",
           job.updated_at || "",

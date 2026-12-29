@@ -347,6 +347,17 @@ def _plan_acts_for_duration(
 
 def _apply_segment_patch(old: AsmrSegment, patch: Mapping[str, Any]) -> AsmrSegment:
     """Apply an explicit partial edit mapping onto an existing AsmrSegment."""
+    def _omitted(val: Any) -> bool:
+        return val is None or (isinstance(val, str) and not val.strip())
+
+    def _opt_float(val: Any, fallback: float, field_name: str) -> float:
+        if _omitted(val):
+            return fallback
+        num = float(val)
+        if not math.isfinite(num):
+            raise ValueError(f"{field_name} 必须为有限数值，收到 {val!r}")
+        return num
+
     text_spoken = patch.get("text_spoken")
     text_subtitle_primary = patch.get("text_subtitle_primary")
     text_subtitle_secondary = patch.get("text_subtitle_secondary")
@@ -366,16 +377,21 @@ def _apply_segment_patch(old: AsmrSegment, patch: Mapping[str, Any]) -> AsmrSegm
     voice_override = patch.get("voice_override")
     force_new_take = bool(patch.get("force_new_take", False))
 
-    new_spoken = old.text_spoken if text_spoken is None else str(text_spoken)
-    if text_subtitle_primary is not None:
+    new_spoken = old.text_spoken if _omitted(text_spoken) else str(text_spoken)
+    if not _omitted(text_subtitle_primary):
         new_sub_primary = str(text_subtitle_primary)
-    elif text_spoken is not None and old.text_subtitle_primary == old.text_spoken:
+    elif not _omitted(text_spoken) and old.text_subtitle_primary == old.text_spoken:
         new_sub_primary = new_spoken
     else:
         new_sub_primary = old.text_subtitle_primary
 
     if has_distance_end:
-        new_dist_end = None if distance_end_m in (None, "") else float(distance_end_m)
+        if _omitted(distance_end_m):
+            new_dist_end = None
+        else:
+            new_dist_end = float(distance_end_m)
+            if not math.isfinite(new_dist_end):
+                raise ValueError(f"distance_end_m 必须为有限数值，收到 {distance_end_m!r}")
     else:
         new_dist_end = old.distance_end_m
 
@@ -391,27 +407,17 @@ def _apply_segment_patch(old: AsmrSegment, patch: Mapping[str, Any]) -> AsmrSegm
             if text_subtitle_secondary is None
             else str(text_subtitle_secondary)
         ),
-        pause_after_sec=(
-            old.pause_after_sec if pause_after_sec is None else float(pause_after_sec)
-        ),
-        pan_start_deg=(
-            old.pan_start_deg if pan_start_deg is None else float(pan_start_deg)
-        ),
-        pan_end_deg=(
-            old.pan_end_deg if pan_end_deg is None else float(pan_end_deg)
-        ),
-        distance_m=old.distance_m if distance_m is None else float(distance_m),
+        pause_after_sec=_opt_float(pause_after_sec, old.pause_after_sec, "pause_after_sec"),
+        pan_start_deg=_opt_float(pan_start_deg, old.pan_start_deg, "pan_start_deg"),
+        pan_end_deg=_opt_float(pan_end_deg, old.pan_end_deg, "pan_end_deg"),
+        distance_m=_opt_float(distance_m, old.distance_m, "distance_m"),
         distance_end_m=new_dist_end,
-        elevation_deg=(
-            old.elevation_deg if elevation_deg is None else float(elevation_deg)
-        ),
-        emotion=old.emotion if emotion is None else str(emotion),
+        elevation_deg=_opt_float(elevation_deg, old.elevation_deg, "elevation_deg"),
+        emotion=old.emotion if _omitted(emotion) else str(emotion).strip(),
         whisper_hint=old.whisper_hint if whisper_hint is None else str(whisper_hint),
-        voice_style=old.voice_style if voice_style is None else str(voice_style),
+        voice_style=old.voice_style if _omitted(voice_style) else str(voice_style).strip(),
         delivery_cues=new_cues,
-        voice_gain_db=(
-            old.voice_gain_db if voice_gain_db is None else float(voice_gain_db)
-        ),
+        voice_gain_db=_opt_float(voice_gain_db, old.voice_gain_db, "voice_gain_db"),
         tts_provider_override=(
             old.tts_provider_override
             if tts_provider_override is None
@@ -1832,30 +1838,41 @@ class AsmrJobRunner:
         if job.status in ("completed", "failed", "cancelled") and not self.is_job_active(job_id):
             return job
 
+        orig_task = self._tasks.get(job_id)
         cancel_ev = self._cancel_events.get(job_id)
         if cancel_ev is not None:
             cancel_ev.set()
 
-        task = self._tasks.get(job_id)
-        if task is not None and not task.done():
+        if orig_task is not None and not orig_task.done():
             # Wake condition wait immediately if still queued for a concurrency slot
             async with self._slot_cond:
                 self._slot_cond.notify_all()
             if job_id not in self._running_job_ids:
-                task.cancel()
+                orig_task.cancel()
             try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=1.5)
+                await asyncio.wait_for(asyncio.shield(orig_task), timeout=1.5)
             except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                 pass
-            if not task.done():
-                task.cancel()
+            if not orig_task.done():
+                orig_task.cancel()
                 try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+                    await asyncio.wait_for(asyncio.shield(orig_task), timeout=3.0)
                 except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                     pass
 
+        # Race guard: if a concurrent retry/rerecord took over this job_id while we
+        # waited for the previous worker task to wind down, never clobber the new run.
+        current_task = self._tasks.get(job_id)
+        if (
+            (current_task is not None and current_task is not orig_task)
+            or job_id in self._reserved_job_ids
+        ):
+            latest_restarted = await self.job_store.get_job(job_id)
+            assert latest_restarted is not None
+            return latest_restarted
+
         latest = await self.job_store.get_job(job_id)
-        if latest is not None and latest.status in ("completed", "failed"):
+        if latest is not None and latest.status in ("completed", "failed", "cancelled"):
             return latest
 
         await self.job_store.cancel_job(job_id, "任务已取消")

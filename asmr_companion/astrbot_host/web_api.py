@@ -54,6 +54,7 @@ from .job_runner import (
     JobNotFoundError,
     PluginDisabledError,
     SseLimitExceededError,
+    parse_delivery_cues_arg,
 )
 from .tts_adapter import MultiTtsAdapter
 from ..core.binaural_dsp import get_builtin_ku100_asset_path
@@ -1340,11 +1341,7 @@ class AsmrWebRouter:
                 emotion=payload.get("emotion"),
                 whisper_hint=payload.get("whisper_hint"),
                 voice_style=payload.get("voice_style"),
-                delivery_cues=(
-                    list(payload["delivery_cues"])
-                    if isinstance(payload.get("delivery_cues"), list)
-                    else None
-                ),
+                delivery_cues=parse_delivery_cues_arg(payload.get("delivery_cues")),
                 voice_gain_db=payload.get("voice_gain_db"),
                 tts_provider_override=payload.get("tts_provider_override"),
                 voice_override=payload.get("voice_override"),

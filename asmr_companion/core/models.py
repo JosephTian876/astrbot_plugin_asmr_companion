@@ -1099,7 +1099,7 @@ class AsmrStoryboard:
                 max_k = (
                     int(cue.repeat_count)
                     if cue.repeat_count is not None
-                    else first_k + 512
+                    else 512
                 )
                 k = max(0, first_k)
                 iters = 0
