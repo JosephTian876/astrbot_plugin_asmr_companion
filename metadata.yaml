@@ -10,7 +10,7 @@ description: |
   - 神经网络耳语/吐息路由与 6 枚自主导演 LLM 工具：支持 FishAudio / Drama-3 贴耳耳语与呼吸标签自动注入（字幕零标签泄露）、专属耳语通道路由，以及 `asmr_list_sound_assets` / `asmr_generate_sound_cue` / `asmr_create_video` 等 6 枚自主声学导演工具。
   - 旗舰双端 WebUI 工坊与实时 WebAudio 3D 耳机试听：99/99 SSOT 全部配置 + 四态安全密钥脱敏保护 + 全局模糊搜索（110 项）、原生 `PannerNode('HRTF')` 零延迟 3D 雷达舞台、声源库拖拽上传与 1 键试听、6 套 WCAG AA 画廊主题与桌面/移动双端无溢出适配。
   - 工业级分段断点续传、单句重录与 CEP v2.5 零残留联动：每句按 SHA-256 落盘 SQLite WAL 检查点，双遍 EBU R128 睡前响度母带（-18 LUFS），并在检测到陪伴插件时自动热升级角色人设、一致封面、忙碌租约与余韵记忆。
-version: 0.2.0
+version: 0.2.1
 author: JosephTian876
 repo: https://github.com/JosephTian876/astrbot_plugin_asmr_companion
 short_desc: 3D 纽曼 KU100 近场双耳 + 四层声源库 + 恒定 M/S 频谱让位 + 实时 WebAudio 3D 试听 + 6 工具自主导演的 ASMR 2.0 音视频工坊

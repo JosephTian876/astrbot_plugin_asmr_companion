@@ -88,7 +88,7 @@ Returns runtime health, FFmpeg/encoder availability, active TTS providers, queue
   "plugin": {
     "name": "astrbot_plugin_asmr_companion",
     "display_name": "陪伴ASMR",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "enabled": true
   },
   "runtime": {
