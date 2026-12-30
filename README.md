@@ -48,8 +48,8 @@
 
 ## 开发与测试
 
-```powershell
-D:\AstrBot\backend\python\python.exe -m pytest
+```bash
+python -m pytest
 ```
 
 接口契约与 WebUI/宿主集成规范详见 [API_CONTRACT.md](API_CONTRACT.md)。

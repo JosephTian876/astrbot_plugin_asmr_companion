@@ -1,7 +1,39 @@
+# Consistent cross-platform line endings
 * text=auto eol=lf
 *.py text eol=lf
-*.md text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
 *.json text eol=lf
 *.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
 *.txt text eol=lf
+*.ini text eol=lf
+*.sh text eol=lf
+
 *.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.ogg binary
+*.flac binary
+*.wav binary
+*.mp3 binary
+*.mp4 binary
+*.npz binary
+*.sofa binary
+
+# Release archive hygiene (<= 16 MiB AstrBot marketplace limit)
+tests/ export-ignore
+tools/ export-ignore
+.github/ export-ignore
+.editorconfig export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+AGENTS.md export-ignore
+SECURITY.md export-ignore
+pytest.ini export-ignore

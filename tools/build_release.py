@@ -36,7 +36,16 @@ EXCLUDED_DIRS = frozenset(
         "tools",
     }
 )
-EXCLUDED_FILES = frozenset({".DS_Store", "Thumbs.db", "pytest.ini"})
+EXCLUDED_FILES = frozenset(
+    {
+        ".DS_Store",
+        ".editorconfig",
+        "AGENTS.md",
+        "SECURITY.md",
+        "Thumbs.db",
+        "pytest.ini",
+    }
+)
 EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo", ".pyd", ".log", ".tmp", ".bak", ".zip"})
 
 REQUIRED_RELEASE_FILES = (
