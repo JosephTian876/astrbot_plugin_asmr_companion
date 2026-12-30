@@ -447,8 +447,19 @@ function createStereoWavBuffer(durationSec = 0.25, sampleRate = 48000) {
   await page.fill("#rrTextSpoken", "今夜もゆっくり休んでね。");
   await page.click('#rerecordForm button[type="submit"]');
   await page.waitForFunction(() => {
+    const dlg = document.querySelector("#rerecordDrawer");
+    return Boolean(dlg && !dlg.open);
+  }, { timeout: 10000 });
+  await page.waitForFunction(async () => {
+    const res = await fetch("/api/jobs");
+    if (!res.ok) return false;
+    const data = await res.json();
+    const job = (data.jobs || []).find((j) => String(j.title || "").includes("真实全栈联调测试"));
+    const updated = job && Array.isArray(job.storyboard?.segments)
+      && job.storyboard.segments.some((s) => String(s.text_spoken || "").includes("今夜もゆっくり休んでね。"));
     const cards = Array.from(document.querySelectorAll("[data-job-card]"));
-    return cards.some((c) => c.textContent.includes("真实全栈联调测试") && c.textContent.includes("已完成"));
+    const cardReady = cards.some((c) => c.textContent.includes("真实全栈联调测试") && c.textContent.includes("已完成"));
+    return Boolean(updated && job.status === "completed" && cardReady);
   }, { timeout: 25000 });
 
   await page.click("#deleteJobBtn");

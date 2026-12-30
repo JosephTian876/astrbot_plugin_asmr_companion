@@ -2324,6 +2324,12 @@ input[type="search"]::-webkit-search-cancel-button {
 /* ============================================================================
  * 9. 全局模糊配置搜索 Spotlight 弹窗 (#searchDialog)
  * ============================================================================ */
+html:has(dialog[open]),
+body:has(dialog[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 dialog {
   padding: 0;
   border: 1px solid var(--t-line-firm);
@@ -2335,6 +2341,8 @@ dialog {
 dialog::backdrop {
   background: var(--t-scrim);
   backdrop-filter: blur(4px);
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .search-dialog {
@@ -2358,6 +2366,7 @@ dialog::backdrop {
 }
 
 .search-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -2389,6 +2398,7 @@ dialog::backdrop {
 }
 
 .search-scope-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2436,6 +2446,7 @@ dialog::backdrop {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: var(--sp-2) var(--sp-3);
   display: flex;
   flex-direction: column;
@@ -2527,6 +2538,7 @@ dialog::backdrop {
 }
 
 .search-foot {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2565,6 +2577,7 @@ dialog::backdrop {
 }
 
 .drawer-head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2583,6 +2596,7 @@ dialog::backdrop {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-4) var(--sp-5) var(--sp-5);
   display: flex;
   flex-direction: column;
@@ -2634,6 +2648,8 @@ dialog::backdrop {
 .confirm-dialog {
   width: min(440px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
+  max-height: 92vh;
+  max-height: 92dvh;
   margin: auto;
   border-radius: var(--r-xl);
   overflow: hidden;
@@ -2646,6 +2662,7 @@ dialog::backdrop {
 }
 
 .confirm-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2660,10 +2677,18 @@ dialog::backdrop {
 }
 
 .confirm-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-4) var(--sp-5) var(--sp-5);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
+}
+
+.confirm-body > * {
+  flex-shrink: 0;
 }
 
 .confirm-body p {
@@ -3781,7 +3806,8 @@ dialog::backdrop {
     width: calc(100vw - 16px);
     max-width: calc(100vw - 16px);
     margin: 10px auto auto;
-    max-height: 84dvh;
+    max-height: 92vh;
+    max-height: 92dvh;
     border-radius: var(--r-lg);
   }
 
@@ -3789,7 +3815,7 @@ dialog::backdrop {
     inset: auto 0 0 0;
     width: 100vw;
     max-width: 100vw;
-    max-height: 88dvh;
+    max-height: 92dvh;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     padding-bottom: var(--safe-bottom);
   }
@@ -3801,6 +3827,46 @@ dialog::backdrop {
 
   .toast {
     bottom: calc(var(--mobile-nav-h) + var(--safe-bottom) + var(--sp-3));
+  }
+}
+
+@media (max-width: 860px), (hover: none), (pointer: coarse) {
+  .search-dialog {
+    max-height: 92vh;
+    max-height: 92dvh;
+  }
+
+  .btn,
+  .btn-sm,
+  .seg-btn,
+  .scope-chip,
+  .toc-btn,
+  .mixer-preset-chip,
+  .subtab-btn,
+  .cat-pill,
+  .cue-chip,
+  .recipe-load-btn,
+  .recipe-del-btn,
+  .secret-eye-btn {
+    min-height: 44px;
+  }
+
+  .btn-sm,
+  .seg-btn,
+  .scope-chip,
+  .mixer-preset-chip,
+  .subtab-btn,
+  .cat-pill,
+  .cue-chip,
+  .recipe-load-btn,
+  .recipe-del-btn,
+  .secret-eye-btn {
+    min-width: 44px;
+  }
+
+  .recipe-del-btn {
+    width: 44px;
+    height: 44px;
   }
 }
 
