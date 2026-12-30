@@ -778,7 +778,7 @@ def test_section_14_production_redlines_preserved(tmp_path: Path) -> None:
     assert BUILTIN_PRESETS["heartbeat_hug"].soundscape.heartbeat > 0.0
 
 
-# ------------------------------------------------------------------ 6. Wave 3 Blind Review Root Fixes
+# ------------------------------------------------------------------ 6. Auth, Persistence, Multi-Act & Concurrency Regressions
 def _make_event_with_role(uid: str, *, is_admin: bool = False, umo: str | None = None) -> Any:
     return type(
         "RoleEvt",
@@ -791,8 +791,8 @@ def _make_event_with_role(uid: str, *, is_admin: bool = False, umo: str | None =
     )()
 
 
-def test_wave3_owner_auth_guard_across_job_tools(tmp_path: Path) -> None:
-    """P1-1: Non-admin user B cannot inspect, deliver, cancel, retry, rerecord, or regen cover on user A's job."""
+def test_owner_auth_guard_across_job_tools(tmp_path: Path) -> None:
+    """Non-admin user B cannot inspect, deliver, cancel, retry, rerecord, or regen cover on user A's job."""
 
     async def _run() -> None:
         tts_dir = tmp_path / "tts_auth"
@@ -856,8 +856,8 @@ def test_wave3_owner_auth_guard_across_job_tools(tmp_path: Path) -> None:
     asyncio.run(_run())
 
 
-def test_wave3_retry_updates_and_persists_current_session_umo(tmp_path: Path) -> None:
-    """P1-2: WebUI job (empty session_umo) & cross-chat retry both persist & deliver to current chat."""
+def test_retry_updates_and_persists_current_session_umo(tmp_path: Path) -> None:
+    """WebUI job (empty session_umo) & cross-chat retry both persist & deliver to current chat."""
 
     async def _run() -> None:
         tts_dir = tmp_path / "tts_umo"
@@ -950,11 +950,11 @@ def test_wave3_retry_updates_and_persists_current_session_umo(tmp_path: Path) ->
     asyncio.run(_run())
 
 
-def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp_path: Path) -> None:
-    """P1-3 & P1-5 & P2: Indexed act checkpointing, completeness fail-safe, pause clamping,
+def test_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp_path: Path) -> None:
+    """Indexed act checkpointing, completeness fail-safe, pause clamping,
     pending rerecord guard, batch delivery_cues JSON string, distance_m=0 sentinel, salvage & acts remap."""
 
-    # P2-3: Truncated JSON salvage locates "segments" instead of leading "notes" array
+    # Truncated JSON salvage locates "segments" instead of leading "notes" array
     tricky_trunc = '{"notes":["alpha","beta"],"segments":[{"text_spoken":"真正台词一","pause_after_sec":1.0},{"text_spoken":"被截断...'
     salv_main = plugin_main._salvage_truncated_segments_json(tricky_trunc)
     assert len(salv_main) == 1 and salv_main[0]["text_spoken"] == "真正台词一"
@@ -962,7 +962,7 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
     salv_runner = _salvage_truncated_json_array(tricky_trunc)
     assert len(salv_runner) == 1 and salv_runner[0]["text_spoken"] == "真正台词一"
 
-    # P2-2: _assemble_acts_payload remaps foley_cues cleanly when blank segments skipped & drops negative indices
+    # _assemble_acts_payload remaps foley_cues cleanly when blank segments skipped & drops negative indices
     acts_with_blank = [
         {"segments": [{"text_spoken": "第一幕甲"}, {"text_spoken": "第一幕乙"}]},
         {
@@ -1018,7 +1018,7 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
         )
         await plugin.initialize()
         try:
-            # P2-1: Mode A recovers spilled_kwargs from audio_layers_json!
+            # Mode A recovers spilled_kwargs from audio_layers_json!
             r_create = json.loads(
                 await plugin.asmr_create_video(
                     ev,
@@ -1046,7 +1046,7 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
             assert ds_fail["pending"] is True
             assert sorted(ds_fail["completed_acts"].keys()) == ["1", "2"]
 
-            # P1-5a: rerecord_segments MUST reject delegated_script.pending job!
+            # rerecord_segments MUST reject delegated_script.pending job!
             r_rr_pending = json.loads(
                 await plugin.asmr_rerecord_segment(ev, job_id=jid, segment_index=0, text_spoken="越界重录")
             )
@@ -1075,7 +1075,7 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
             assert j_ok.storyboard.segments[1].pause_after_sec <= 3.5
             assert j_ok.metrics.get("script_warnings")
 
-            # P1-5b: Batch edits_json with JSON array string delivery_cues parses cleanly
+            # Batch edits_json with JSON array string delivery_cues parses cleanly
             r_batch_cues = json.loads(
                 await plugin.asmr_rerecord_segment(
                     ev,
@@ -1094,7 +1094,7 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
             assert j_cues is not None
             assert j_cues.storyboard.segments[0].delivery_cues == ["sigh", "soft"]
 
-            # P1-5c: distance_m=0 / distance_end_m=0 keeps existing distances instead of raising ValueError
+            # distance_m=0 / distance_end_m=0 keeps existing distances instead of raising ValueError
             orig_dist = j_cues.storyboard.segments[0].distance_m
             r_zero_dist = json.loads(
                 await plugin.asmr_rerecord_segment(
@@ -1123,14 +1123,14 @@ def test_wave3_indexed_multi_act_resume_completeness_gate_and_rerecord_fixes(tmp
     asyncio.run(_run())
 
 
-def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: Path) -> None:
-    """R2 P1 & P2 regressions:
+def test_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: Path) -> None:
+    """Unowned WebUI auth, null/inf numeric validation, and sparse repeating foley regressions:
     1. Unowned WebUI job (owner_id=='') is strictly denied to non-admin chat users across all 4 job tools, allowed for admin.
     2. Explicit None optional numeric args in asmr_rerecord_segment keep original values without TypeError.
     3. target_duration_min=inf in Mode A / Mode B returns clean JSON error (zero uncaught OverflowError).
     4. Sparse repeating cue (duration=0.5s, repeat_interval=30s) on after_pause & span_segments cannot bypass dead-air validation.
     """
-    # P2-4: Sparse repeating cues on 20s pauses leave 19.5s dead air -> MUST FAIL!
+    # Sparse repeating cues on 20s pauses leave 19.5s dead air -> MUST FAIL!
     segs_20 = [
         AsmrSegment(index=i, text_spoken=f"稀疏重复测试第 {i + 1} 句。", pause_after_sec=20.0)
         for i in range(7)
@@ -1172,7 +1172,7 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
         )
 
     async def _run() -> None:
-        tts_dir = tmp_path / "tts_r2"
+        tts_dir = tmp_path / "tts_unowned"
         tts_dir.mkdir(parents=True, exist_ok=True)
         tts = _CountingTtsProvider(tts_dir)
         llm = _StubScriptLlmProvider(['[{"text_spoken":"ok","pause_after_sec":1.0}]'])
@@ -1186,13 +1186,13 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
                 "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
                 "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
             },
-            data_dir=tmp_path / "data_r2",
+            data_dir=tmp_path / "data_unowned",
             web_port=0,
             start_embedded_server=False,
         )
         await plugin.initialize()
         try:
-            # P1(R2): WebUI-created unowned job (owner_id="")
+            # WebUI-created unowned job (owner_id="")
             j_webui = await plugin.job_runner.submit_storyboard(
                 {
                     "title": "管理端私密WebUI作品",
@@ -1227,7 +1227,7 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
             st_ok = json.loads(await plugin.asmr_job_status(ev_admin, job_id=j_webui.job_id))
             assert st_ok["ok"] is True
 
-            # P2(R2): Explicit None optional numeric args in asmr_rerecord_segment keep existing values!
+            # Explicit None optional numeric args in asmr_rerecord_segment keep existing values!
             rr_none = json.loads(
                 await plugin.asmr_rerecord_segment(
                     ev_admin,
@@ -1256,7 +1256,7 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
             assert j_after.storyboard.segments[0].text_spoken == "仅管理员可查可推。"
             assert j_after.storyboard.segments[0].emotion == "gentle"
 
-            # P2(R2): target_duration_min=inf returns clean JSON error (no uncaught OverflowError!)
+            # target_duration_min=inf returns clean JSON error (no uncaught OverflowError!)
             r_inf_a = json.loads(
                 await plugin.asmr_create_video(
                     ev_admin,
@@ -1283,18 +1283,18 @@ def test_wave3_r2_unowned_webui_auth_null_inf_and_sparse_repeat_foley(tmp_path: 
     asyncio.run(_run())
 
 
-def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api_cues(
+def test_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api_cues(
     tmp_path: Path,
 ) -> None:
-    """Wave 3 Round 3 regressions:
-    1. P1: asmr_job_status(job_id="") fails closed for non-admin with empty owner_id.
-    2. P2: edits_json blank strings preserve whisper/emotion/numeric fields; bool segment_index rejected.
-    3. P2: cancel_job never clobbers a concurrently restarted task and emits no duplicate cancelled SSE.
-    4. P3: span_segments repeating cue enforces global 512 trigger cap; web_api accepts string delivery_cues.
+    """List auth fail-closed, blank/bool edit guards, cancel race, and web API cue regressions:
+    1. asmr_job_status(job_id="") fails closed for non-admin with empty owner_id.
+    2. edits_json blank strings preserve whisper/emotion/numeric fields; bool segment_index rejected.
+    3. cancel_job never clobbers a concurrently restarted task and emits no duplicate cancelled SSE.
+    4. span_segments repeating cue enforces global 512 trigger cap; web_api accepts string delivery_cues.
     """
     from asmr_companion.astrbot_host.job_runner import _apply_segment_patch
 
-    # P2-1: _apply_segment_patch blank string must preserve voice_style="whisper" & numeric fields
+    # _apply_segment_patch blank string must preserve voice_style="whisper" & numeric fields
     orig_seg = AsmrSegment(
         index=0,
         text_spoken="そっと囁くよ。",
@@ -1331,7 +1331,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
     assert patched.voice_gain_db == -1.5
     assert patched.delivery_cues == ["sigh"]
 
-    # P3-1: span_segments with repeat_count=None enforces global 512 trigger cap (matching soundscape.py)
+    # span_segments with repeat_count=None enforces global 512 trigger cap (matching soundscape.py)
     # 520 segments × ~4.0s = ~2080s; cue repeats every 1.0s (512 triggers cover up to t=512s only).
     far_segs = [
         AsmrSegment(
@@ -1363,7 +1363,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
     assert sb_cap.effective_inter_sentence_pauses()[515] >= 11.9
 
     async def _run() -> None:
-        tts_dir = tmp_path / "tts_r3"
+        tts_dir = tmp_path / "tts_guard"
         tts_dir.mkdir(parents=True, exist_ok=True)
         tts = _CountingTtsProvider(tts_dir)
         llm = _StubScriptLlmProvider(['[{"text_spoken":"ok","pause_after_sec":1.0}]'])
@@ -1374,7 +1374,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
                 "video_delivery": {"output_format": "audio_only", "auto_deliver_chat": False},
                 "subtitles_visual": {"burn_subtitles": False, "bokeh_density": 0},
             },
-            data_dir=tmp_path / "data_r3",
+            data_dir=tmp_path / "data_guard",
             web_port=0,
             start_embedded_server=False,
         )
@@ -1406,7 +1406,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
                         break
                     await asyncio.sleep(0.05)
 
-            # P1(R3): Non-admin with empty sender_id calling asmr_job_status(job_id="") must fail closed
+            # Non-admin with empty sender_id calling asmr_job_status(job_id="") must fail closed
             ev_anon = _make_event_with_role("", is_admin=False)
             r_anon_list = json.loads(await plugin.asmr_job_status(ev_anon, job_id=""))
             assert r_anon_list["ok"] is True
@@ -1418,7 +1418,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
             assert r_admin_list["ok"] is True
             assert len(r_admin_list["jobs"]) >= 2
 
-            # P2-1(R3): Single-segment mode rejects bool segment_index=True
+            # Single-segment mode rejects bool segment_index=True
             ev_admin = _make_event_with_role("admin_1", is_admin=True)
             r_bool = json.loads(
                 await plugin.asmr_rerecord_segment(
@@ -1431,7 +1431,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
             assert r_bool["ok"] is False
             assert "布尔" in r_bool["error"] or "整数" in r_bool["error"]
 
-            # P3-2(R3): web_api accepts comma-separated string & "clear" for delivery_cues
+            # web_api accepts comma-separated string & "clear" for delivery_cues
             res_api = await plugin.web_router.handle_rerecord_segment(
                 j_webui.job_id,
                 0,
@@ -1462,7 +1462,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
             assert j_cleared is not None
             assert j_cleared.storyboard.segments[0].delivery_cues == []
 
-            # P2-2(R3): cancel_job concurrency race guard + zero duplicate cancelled SSE
+            # cancel_job concurrency race guard + zero duplicate cancelled SSE
             from asmr_companion.core.models import AsmrJob, RenderProgress
 
             runner = plugin.job_runner
@@ -1472,7 +1472,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
             )
             j_race = await plugin.job_store.create_job(
                 AsmrJob(
-                    job_id="asmr_race_r3",
+                    job_id="asmr_race_guard",
                     storyboard=sb_race,
                     status="rendering",
                     owner_id="admin_1",
@@ -1523,7 +1523,7 @@ def test_wave3_r3_list_auth_fail_closed_edits_blank_bool_cancel_race_and_web_api
             )
             j_dup = await plugin.job_store.create_job(
                 AsmrJob(
-                    job_id="asmr_dup_sse_r3",
+                    job_id="asmr_dup_sse_guard",
                     storyboard=sb_dup,
                     status="rendering",
                     owner_id="admin_1",
